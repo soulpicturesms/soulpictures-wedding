@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import ContactForm from '@/components/contact/ContactForm'
+import { pageMetadata } from '@/lib/seo'
 
 export async function generateMetadata({
   params,
@@ -7,14 +8,15 @@ export async function generateMetadata({
   params: Promise<{ locale: string }>
 }): Promise<Metadata> {
   const { locale } = await params
-  return {
-    title: locale === 'es'
-      ? 'Contacto | Fotógrafo de Bodas Punta Cana — Soul Pictures'
-      : 'Contact | Punta Cana Wedding Photographer — Soul Pictures',
-    description: locale === 'es'
-      ? 'Contáctanos para reservar tu sesión de bodas en Punta Cana. Disponible por WhatsApp, email e Instagram.'
-      : 'Contact us to book your wedding session in Punta Cana. Available via WhatsApp, email and Instagram.',
-  }
+  const isEs = locale === 'es'
+  return pageMetadata({
+    page: 'contact',
+    locale,
+    title: isEs ? 'Contacto y Reservas: Fotógrafo de Bodas en Punta Cana' : 'Contact & Booking: Punta Cana Wedding Photographer',
+    description: isEs
+      ? 'Consulta la disponibilidad para tu boda en Punta Cana. Te respondemos en pocas horas por WhatsApp, email o Instagram.'
+      : 'Check availability for your Punta Cana wedding. We reply within a few hours via WhatsApp, email or Instagram.',
+  })
 }
 
 export default async function ContactPage({

@@ -1,11 +1,24 @@
 import type { Metadata } from 'next'
+import { pageMetadata } from '@/lib/seo'
+import { localePath } from '@/lib/paths'
 import Image from 'next/image'
 import Link from 'next/link'
 
-export const metadata: Metadata = {
-  title: 'About | Punta Cana Wedding Photographer — Soul Pictures MS',
-  description:
-    'Meet Soul Pictures MS — Punta Cana\'s premier destination wedding photographer. Over 2,000 weddings and photoshoots captured across the Dominican Republic and the Caribbean.',
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: string }>
+}): Promise<Metadata> {
+  const { locale } = await params
+  const isEs = locale === 'es'
+  return pageMetadata({
+    page: 'about',
+    locale,
+    title: isEs ? 'Sobre Nosotros: Fotógrafo de Bodas en Punta Cana' : 'About Us: Punta Cana Wedding Photographer',
+    description: isEs
+      ? 'Conoce a Soul Pictures MS y a Marcos Schroeder: más de 2.000 bodas fotografiadas en Punta Cana y el Caribe. Equipo bilingüe de foto y video.'
+      : 'Meet Soul Pictures MS and Marcos Schroeder: 2,000+ weddings photographed in Punta Cana and the Caribbean. A bilingual photo and video team.',
+  })
 }
 
 // ─── Inline SVG icons ────────────────────────────────────────────────────────
@@ -319,7 +332,7 @@ export default async function AboutPage({
           honored to be yours.
         </p>
         <Link
-          href={`/${locale}/contact`}
+          href={localePath('contact', locale)}
           className="inline-block border border-[#C9A96E] text-[#C9A96E] hover:bg-[#C9A96E] hover:text-black text-sm tracking-[0.3em] uppercase px-12 py-5 transition-colors duration-300"
         >
           Get in Touch

@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
+import { localePath } from '@/lib/paths'
 import { X, ChevronLeft, ChevronRight } from 'lucide-react'
 
 interface Props {
@@ -130,7 +131,7 @@ export default function GalleryCarousel({ photos, locale, title, subtitle, viewA
             </div>
 
             <Link
-              href={`/${locale}/portfolio`}
+              href={localePath('portfolio', locale)}
               className="text-neutral-500 hover:text-neutral-900 text-xs tracking-[0.3em] uppercase transition-colors duration-200 shrink-0 group flex items-center gap-2"
             >
               {viewAllLabel}

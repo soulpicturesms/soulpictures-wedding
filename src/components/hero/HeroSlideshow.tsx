@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
+import { localePath } from '@/lib/paths'
 
 interface Props {
   photos: string[]
@@ -72,13 +73,13 @@ export default function HeroSlideshow({
         </h1>
         <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
           <Link
-            href={`/${locale}/portfolio`}
+            href={localePath('portfolio', locale)}
             className="bg-[#C9A96E] hover:bg-[#b8944f] text-black text-sm font-medium tracking-[0.2em] uppercase px-10 py-4 transition-colors duration-200 min-w-[200px]"
           >
             {ctaLabel}
           </Link>
           <Link
-            href={`/${locale}/contact`}
+            href={localePath('contact', locale)}
             className="border border-white/60 hover:border-white hover:bg-white/10 text-white text-sm font-light tracking-[0.2em] uppercase px-10 py-4 transition-colors duration-200 min-w-[200px]"
           >
             {ctaContactLabel}

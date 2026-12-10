@@ -8,6 +8,8 @@ import Footer from '@/components/layout/Footer'
 import WhatsAppButton from '@/components/layout/WhatsAppButton'
 import { Playfair_Display, Lato } from 'next/font/google'
 import '../globals.css'
+import { SITE_URL, DEFAULT_OG_IMAGE } from '@/lib/seo'
+import { localePath } from '@/lib/paths'
 
 const playfair = Playfair_Display({
   subsets: ['latin'],
@@ -23,13 +25,13 @@ const lato = Lato({
 })
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://soulpicturesms.com'),
+  metadataBase: new URL(SITE_URL),
   title: {
-    default: 'Soul Pictures | Destination Wedding Photographer Punta Cana',
+    default: 'Punta Cana Wedding Photographer & Videographer | Soul Pictures',
     template: '%s | Soul Pictures',
   },
   description:
-    'Award-winning destination wedding photographer in Punta Cana, Dominican Republic. Over 2,000 weddings captured. Serving Hard Rock, Excellence, Bavaro, and all Punta Cana resorts.',
+    'Destination wedding photographer and videographer in Punta Cana, Dominican Republic. Over 2,000 weddings captured at Hard Rock, Excellence, Bávaro and all Punta Cana resorts.',
   keywords: [
     'punta cana wedding photographer',
     'destination wedding photographer punta cana',
@@ -49,9 +51,8 @@ export const metadata: Metadata = {
   ],
   openGraph: {
     type: 'website',
-    locale: 'en_US',
-    alternateLocale: 'es_ES',
     siteName: 'Soul Pictures',
+    images: [{ url: DEFAULT_OG_IMAGE }],
   },
   twitter: {
     card: 'summary_large_image',
@@ -82,13 +83,13 @@ export default async function LocaleLayout({
 
   const messages = await getMessages()
 
-  const BASE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://soulpicturesms.com').replace(/\/$/, '')
+  const BASE_URL = SITE_URL
 
   const schema = {
     '@context': 'https://schema.org',
     '@graph': [
       {
-        '@type': 'LocalBusiness',
+        '@type': ['LocalBusiness', 'ProfessionalService'],
         '@id': `${BASE_URL}/#business`,
         name: 'Soul Pictures MS',
         description: 'Luxury destination wedding photographer in Punta Cana, Dominican Republic. Over 2,000 weddings captured.',
@@ -96,7 +97,15 @@ export default async function LocaleLayout({
         telephone: '+18094810241',
         email: 'soulpicturesms@gmail.com',
         image: `${BASE_URL}/images/hero/109-1778210786571.webp`,
-        priceRange: '$$',
+        priceRange: '$$$',
+        areaServed: [
+          { '@type': 'Place', name: 'Punta Cana' },
+          { '@type': 'Place', name: 'Cap Cana' },
+          { '@type': 'Place', name: 'Bávaro' },
+          { '@type': 'Country', name: 'Dominican Republic' },
+        ],
+        founder: { '@id': `${BASE_URL}/#founder` },
+        knowsLanguage: ['en', 'es'],
         address: {
           '@type': 'PostalAddress',
           addressLocality: 'Punta Cana',
@@ -128,7 +137,7 @@ export default async function LocaleLayout({
         name: 'Marcos Schroeder',
         jobTitle: 'Destination Wedding Photographer',
         worksFor: { '@id': `${BASE_URL}/#business` },
-        url: `${BASE_URL}/${locale}/about`,
+        url: `${BASE_URL}${localePath('about', locale)}`,
       },
       {
         '@type': 'WebSite',

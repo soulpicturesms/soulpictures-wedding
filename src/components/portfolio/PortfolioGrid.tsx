@@ -3,6 +3,7 @@
 import { useState, useMemo, useEffect, useCallback } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
+import { localePath } from '@/lib/paths'
 import { X, ChevronLeft, ChevronRight } from 'lucide-react'
 
 interface Wedding {
@@ -154,7 +155,7 @@ export default function PortfolioGrid({ weddings, locale, filterAllLabel, bookLa
           Ready to Create Your Story?
         </h2>
         <Link
-          href={`/${locale}/contact`}
+          href={localePath('contact', locale)}
           className="inline-block bg-[#C9A96E] hover:bg-[#b8944f] text-black text-sm font-medium tracking-[0.2em] uppercase px-10 py-4 transition-colors"
         >
           {bookLabel}

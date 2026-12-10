@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { localePath } from '@/lib/paths'
 import { useTranslations, useLocale } from 'next-intl'
 import { Mail, Phone } from 'lucide-react'
 
@@ -53,12 +54,12 @@ export default function Footer() {
             <h3 className="text-white text-xs tracking-[0.3em] uppercase mb-6">Navigation</h3>
             <ul className="flex flex-col gap-3">
               {[
-                { href: `/${locale}`, label: tNav('home') },
-                { href: `/${locale}/portfolio`, label: tNav('portfolio') },
-                { href: `/${locale}/about`, label: tNav('about') },
-                { href: `/${locale}/services`, label: tNav('services') },
-                { href: `/${locale}/blog`, label: tNav('blog') },
-                { href: `/${locale}/contact`, label: tNav('contact') },
+                { href: localePath('home', locale), label: tNav('home') },
+                { href: localePath('portfolio', locale), label: tNav('portfolio') },
+                { href: localePath('about', locale), label: tNav('about') },
+                { href: localePath('services', locale), label: tNav('services') },
+                { href: localePath('blog', locale), label: tNav('blog') },
+                { href: localePath('contact', locale), label: tNav('contact') },
               ].map(({ href, label }) => (
                 <li key={href}>
                   <Link
@@ -95,14 +96,6 @@ export default function Footer() {
           <p className="text-white/30 text-xs">
             © {year} Soul Pictures. {t('rights')}
           </p>
-          <div className="flex items-center gap-6">
-            <Link href={`/${locale}/privacy`} className="text-white/30 hover:text-white/60 text-xs transition-colors">
-              {t('privacy')}
-            </Link>
-            <Link href={`/${locale}/terms`} className="text-white/30 hover:text-white/60 text-xs transition-colors">
-              {t('terms')}
-            </Link>
-          </div>
         </div>
       </div>
     </footer>

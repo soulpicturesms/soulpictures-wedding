@@ -8,6 +8,8 @@ import HeroSlideshow from '@/components/hero/HeroSlideshow'
 import GalleryCarousel from '@/components/gallery/GalleryCarousel'
 import TestimonialsSection from '@/components/testimonials/TestimonialsSection'
 import { getSectionPhotos, getTestimonials, Testimonial } from '@/lib/data'
+import { pageMetadata } from '@/lib/seo'
+import { localePath } from '@/lib/paths'
 
 const DEFAULT_HERO_PHOTOS = [
   '/images/hero/hero-01.webp',
@@ -22,15 +24,18 @@ export async function generateMetadata({
   params: Promise<{ locale: string }>
 }): Promise<Metadata> {
   const { locale } = await params
-  const t = await getTranslations({ locale, namespace: 'home' })
-  return {
-    title: 'Soul Pictures | Destination Wedding Photographer Punta Cana',
-    description: 'Destination wedding photographer in Punta Cana, Dominican Republic. Over 2,000 weddings captured at Hard Rock, Excellence, Bavaro and top Punta Cana resorts. Photography, video, or both.',
-    alternates: {
-      canonical: `/${locale}`,
-      languages: { en: '/en', es: '/es' },
-    },
-  }
+  const isEs = locale === 'es'
+  return pageMetadata({
+    page: 'home',
+    locale,
+    absoluteTitle: true,
+    title: isEs
+      ? 'Fotógrafo de Bodas en Punta Cana | Foto y Video | Soul Pictures'
+      : 'Punta Cana Wedding Photographer & Videographer | Soul Pictures',
+    description: isEs
+      ? 'Fotógrafo y videógrafo de bodas en Punta Cana, República Dominicana. Más de 2.000 bodas en Hard Rock, Excellence, Bávaro y los mejores resorts. Foto, video o ambos.'
+      : 'Destination wedding photographer & videographer in Punta Cana, Dominican Republic. 2,000+ weddings at Hard Rock, Excellence, Bávaro and top resorts. Photo, video or both.',
+  })
 }
 
 function StatsSection() {
@@ -83,7 +88,7 @@ function AboutSection() {
           </h2>
           <p className="text-neutral-600 leading-relaxed mb-8">{t('body')}</p>
           <Link
-            href={`/${locale}/about`}
+            href={localePath('about', locale)}
             className="inline-block bg-neutral-900 hover:bg-[#C9A96E] text-white text-sm tracking-[0.2em] uppercase px-8 py-4 transition-colors duration-200"
           >
             {t('learnMore')}
@@ -111,7 +116,7 @@ function CtaSection({ ctaPhoto, locale }: { ctaPhoto: string; locale: string }) 
         <h2 className="font-playfair text-4xl md:text-5xl text-white font-light mb-4">{t('title')}</h2>
         <p className="text-white/70 text-lg mb-10">{t('subtitle')}</p>
         <Link
-          href={`/${locale}/contact`}
+          href={localePath('contact', locale)}
           className="inline-block bg-[#C9A96E] hover:bg-[#b8944f] text-black text-sm font-medium tracking-[0.2em] uppercase px-12 py-5 transition-colors duration-200"
         >
           {t('button')}

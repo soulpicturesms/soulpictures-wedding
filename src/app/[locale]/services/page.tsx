@@ -2,6 +2,9 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { adminClient } from '@/lib/supabase/admin'
 import QuoteForm from '@/components/services/QuoteForm'
+import ServicesFaq from '@/components/services/ServicesFaq'
+import { pageMetadata } from '@/lib/seo'
+import { localePath } from '@/lib/paths'
 
 export interface Package {
   id: string
@@ -22,14 +25,15 @@ export async function generateMetadata({
   params: Promise<{ locale: string }>
 }): Promise<Metadata> {
   const { locale } = await params
-  return {
-    title: locale === 'es'
-      ? 'Servicios & Paquetes | Fotógrafo de Bodas Punta Cana — Soul Pictures'
-      : 'Services & Packages | Punta Cana Wedding Photographer — Soul Pictures',
-    description: locale === 'es'
-      ? 'Paquetes de fotografía de bodas en Punta Cana. Cobertura completa, álbumes premium y video cinematográfico. Solicita tu cotización personalizada.'
-      : 'Wedding photography packages in Punta Cana. Full coverage, premium albums and cinematic video. Request your personalized quote.',
-  }
+  const isEs = locale === 'es'
+  return pageMetadata({
+    page: 'services',
+    locale,
+    title: isEs ? 'Paquetes de Fotografía y Video de Bodas en Punta Cana' : 'Punta Cana Wedding Photography & Video Packages',
+    description: isEs
+      ? 'Paquetes de 2 a 9 horas de fotografía, video y dron para bodas en Punta Cana. Solo foto, solo video o ambos, 100% personalizables. Pide tu cotización.'
+      : 'Wedding photography, video and drone packages from 2 to 9 hours in Punta Cana. Photo only, video only or both, fully customizable. Request your quote.',
+  })
 }
 
 export default async function ServicesPage({
@@ -235,13 +239,16 @@ export default async function ServicesPage({
         </div>
       </section>
 
+      {/* ── FAQ ── */}
+      <ServicesFaq locale={locale} />
+
       {/* ── CTA ── */}
       <section className="py-16 bg-black text-center border-t border-white/5">
         <p className="text-white/40 text-sm mb-4">
           {isEs ? '¿Listo para comenzar tu historia?' : 'Ready to begin your story?'}
         </p>
         <Link
-          href={`/${locale}/portfolio`}
+          href={localePath('portfolio', locale)}
           className="text-[#C9A96E] hover:text-white text-xs tracking-[0.35em] uppercase transition-colors border-b border-[#C9A96E]/40 hover:border-white/40 pb-0.5"
         >
           {isEs ? 'Ver nuestro portafolio' : 'View our portfolio'}

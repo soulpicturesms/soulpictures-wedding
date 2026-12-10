@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react'
 import Link from 'next/link'
+import { localePath, switchLocalePath } from '@/lib/paths'
 import { usePathname } from 'next/navigation'
 import { useTranslations, useLocale } from 'next-intl'
 import { Menu, X, ChevronDown } from 'lucide-react'
@@ -79,16 +80,16 @@ export default function Navbar() {
   }, [])
 
   const navLinks = [
-    { href: `/${locale}`, label: t('home') },
-    { href: `/${locale}/portfolio`, label: t('portfolio') },
-    { href: `/${locale}/about`, label: t('about') },
-    { href: `/${locale}/services`, label: t('services') },
-    { href: `/${locale}/blog`, label: t('blog') },
-    { href: `/${locale}/contact`, label: t('contact') },
+    { href: localePath('home', locale), label: t('home') },
+    { href: localePath('portfolio', locale), label: t('portfolio') },
+    { href: localePath('about', locale), label: t('about') },
+    { href: localePath('services', locale), label: t('services') },
+    { href: localePath('blog', locale), label: t('blog') },
+    { href: localePath('contact', locale), label: t('contact') },
   ]
 
   const otherLocale = locale === 'en' ? 'es' : 'en'
-  const switchPath = pathname.replace(`/${locale}`, `/${otherLocale}`)
+  const switchPath = switchLocalePath(pathname, otherLocale)
 
   return (
     <header
@@ -98,7 +99,7 @@ export default function Navbar() {
     >
       <nav className="max-w-7xl mx-auto px-6 lg:px-8 flex items-center justify-between h-20">
         {/* Logo */}
-        <Link href={`/${locale}`} className="flex flex-col leading-none">
+        <Link href={localePath('home', locale)} className="flex flex-col leading-none">
           <span className="text-white text-xl font-light tracking-[0.3em] uppercase">Soul</span>
           <span className="text-[#C9A96E] text-xl font-semibold tracking-[0.3em] uppercase">Pictures</span>
         </Link>
@@ -121,7 +122,7 @@ export default function Navbar() {
         <div className="hidden lg:flex items-center gap-4">
           <LangSwitcher locale={locale} switchPath={switchPath} />
           <Link
-            href={`/${locale}/contact`}
+            href={localePath('contact', locale)}
             className="bg-[#C9A96E] hover:bg-[#b8944f] text-black text-sm font-medium tracking-widest uppercase px-6 py-2.5 transition-colors duration-200"
           >
             {t('bookNow')}
@@ -170,7 +171,7 @@ export default function Navbar() {
                 <span>{LANG_LABELS[otherLocale]}</span>
               </Link>
               <Link
-                href={`/${locale}/contact`}
+                href={localePath('contact', locale)}
                 onClick={() => setMenuOpen(false)}
                 className="bg-[#C9A96E] hover:bg-[#b8944f] text-black text-sm font-medium tracking-widest uppercase px-6 py-2.5"
               >

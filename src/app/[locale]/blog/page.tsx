@@ -3,18 +3,19 @@ import Link from 'next/link'
 import Image from 'next/image'
 import { adminClient } from '@/lib/supabase/admin'
 import { BlogPost } from '@/app/api/admin/blog/route'
+import { pageMetadata } from '@/lib/seo'
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }): Promise<Metadata> {
   const { locale } = await params
   const isEs = locale === 'es'
-  return {
-    title: isEs
-      ? 'Blog | Consejos de Fotografía de Bodas en Punta Cana — Soul Pictures'
-      : 'Blog | Wedding Photography Tips & Inspiration Punta Cana — Soul Pictures',
+  return pageMetadata({
+    page: 'blog',
+    locale,
+    title: isEs ? 'Blog de Bodas en Punta Cana: Consejos e Inspiración' : 'Punta Cana Wedding Blog: Tips & Inspiration',
     description: isEs
       ? 'Consejos, inspiración y guías para parejas que planean su boda destino en Punta Cana y el Caribe.'
       : 'Tips, inspiration and guides for couples planning their destination wedding in Punta Cana and the Caribbean.',
-  }
+  })
 }
 
 export default async function BlogPage({ params }: { params: Promise<{ locale: string }> }) {

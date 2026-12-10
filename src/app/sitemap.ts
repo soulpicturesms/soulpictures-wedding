@@ -1,80 +1,64 @@
-import { MetadataRoute } from 'next'
-import { readData } from '@/lib/data'
-import { BlogPost } from '@/app/api/admin/blog/route'
-import { Wedding } from '@/lib/data'
+import type { MetadataRoute } from 'next'
+import { adminClient } from '@/lib/supabase/admin'
+import { absoluteUrl } from '@/lib/seo'
+import { localePath, type PageKey } from '@/lib/paths'
 
-const BASE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://soulpicturesms.com').replace(/\/$/, '')
+// Regenerate at most once an hour so new blog posts appear without a redeploy.
+export const revalidate = 3600
+
+const STATIC_PAGES: { page: PageKey; priority: number; changeFrequency: 'weekly' | 'monthly' }[] = [
+  { page: 'home', priority: 1.0, changeFrequency: 'weekly' },
+  { page: 'portfolio', priority: 0.9, changeFrequency: 'weekly' },
+  { page: 'services', priority: 0.9, changeFrequency: 'monthly' },
+  { page: 'about', priority: 0.7, changeFrequency: 'monthly' },
+  { page: 'contact', priority: 0.8, changeFrequency: 'monthly' },
+  { page: 'blog', priority: 0.8, changeFrequency: 'weekly' },
+]
+
+function bothLanguages(page: PageKey, suffix = '') {
+  return {
+    languages: {
+      en: absoluteUrl(localePath(page, 'en', suffix)),
+      es: absoluteUrl(localePath(page, 'es', suffix)),
+    },
+  }
+}
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const locales = ['en', 'es']
-  const urls: MetadataRoute.Sitemap = []
-  const now = new Date()
+  const entries: MetadataRoute.Sitemap = []
 
-  // ── Static pages ────────────────────────────────────────────────────────
-  const staticPages = [
-    { path: '',           priority: 1.0, changeFrequency: 'weekly'  as const },
-    { path: '/portfolio', priority: 0.9, changeFrequency: 'weekly'  as const },
-    { path: '/about',     priority: 0.8, changeFrequency: 'monthly' as const },
-    { path: '/services',  priority: 0.9, changeFrequency: 'monthly' as const },
-    { path: '/blog',      priority: 0.8, changeFrequency: 'daily'   as const },
-    { path: '/contact',   priority: 0.9, changeFrequency: 'monthly' as const },
-  ]
-
-  for (const locale of locales) {
-    for (const page of staticPages) {
-      urls.push({
-        url: `${BASE_URL}/${locale}${page.path}`,
-        lastModified: now,
-        changeFrequency: page.changeFrequency,
-        priority: page.priority,
+  for (const { page, priority, changeFrequency } of STATIC_PAGES) {
+    for (const locale of ['en', 'es'] as const) {
+      entries.push({
+        url: absoluteUrl(localePath(page, locale)),
+        changeFrequency,
+        priority: locale === 'en' ? priority : Math.max(priority - 0.1, 0.1),
+        alternates: bothLanguages(page),
       })
     }
   }
 
-  // ── Blog posts ───────────────────────────────────────────────────────────
   try {
-    const posts = readData<BlogPost[]>('blog.json').filter(p => p.published)
-    for (const post of posts) {
-      for (const locale of locales) {
-        urls.push({
-          url: `${BASE_URL}/${locale}/blog/${post.slug}`,
-          lastModified: new Date(post.publishedAt || post.createdAt),
+    const { data } = await adminClient()
+      .from('blog_posts')
+      .select('slug, published_at, created_at')
+      .eq('published', true)
+    for (const row of (data ?? []) as { slug: string; published_at: string | null; created_at: string }[]) {
+      if (!row.slug) continue
+      const suffix = `/${row.slug}`
+      for (const locale of ['en', 'es'] as const) {
+        entries.push({
+          url: absoluteUrl(localePath('blog', locale, suffix)),
+          lastModified: new Date(row.published_at || row.created_at),
           changeFrequency: 'monthly',
           priority: 0.7,
+          alternates: bothLanguages('blog', suffix),
         })
       }
     }
-  } catch { /* no posts yet */ }
+  } catch {
+    // Blog unavailable: the sitemap still lists the main pages.
+  }
 
-  // ── Portfolio weddings ───────────────────────────────────────────────────
-  try {
-    const weddings = readData<Wedding[]>('portfolio.json').filter(w => w.visible)
-    for (const locale of locales) {
-      urls.push({
-        url: `${BASE_URL}/${locale}/portfolio`,
-        lastModified: now,
-        changeFrequency: 'weekly',
-        priority: 0.9,
-      })
-      // Individual couple pages if they exist
-      for (const w of weddings) {
-        if (w.id) {
-          urls.push({
-            url: `${BASE_URL}/${locale}/portfolio/${w.id}`,
-            lastModified: now,
-            changeFrequency: 'monthly',
-            priority: 0.6,
-          })
-        }
-      }
-    }
-  } catch { /* no weddings yet */ }
-
-  // Deduplicate by URL
-  const seen = new Set<string>()
-  return urls.filter(u => {
-    if (seen.has(u.url)) return false
-    seen.add(u.url)
-    return true
-  })
+  return entries
 }

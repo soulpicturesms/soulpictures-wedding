@@ -4,6 +4,8 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { adminClient } from '@/lib/supabase/admin'
 import { BlogPost } from '@/app/api/admin/blog/route'
+import { pageMetadata } from '@/lib/seo'
+import { localePath } from '@/lib/paths'
 
 async function getPost(slug: string): Promise<BlogPost | null> {
   const { data } = await adminClient().from('blog_posts').select('*').eq('slug', slug).eq('published', true).single()
@@ -25,13 +27,15 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
   const post = await getPost(slug)
   if (!post) return {}
   const isEs = locale === 'es'
-  return {
-    title: `${isEs ? post.titleEs : post.title} — Soul Pictures`,
-    description: isEs ? post.excerptEs : post.excerpt,
-    openGraph: {
-      images: post.coverImage ? [post.coverImage] : [],
-    },
-  }
+  return pageMetadata({
+    page: 'blog',
+    locale,
+    suffix: `/${post.slug}`,
+    type: 'article',
+    title: (isEs ? post.titleEs : post.title) || post.title,
+    description: (isEs ? post.excerptEs : post.excerpt) || post.excerpt,
+    image: post.coverImage || undefined,
+  })
 }
 
 export default async function BlogPostPage({ params }: { params: Promise<{ locale: string; slug: string }> }) {
@@ -105,7 +109,7 @@ export default async function BlogPostPage({ params }: { params: Promise<{ local
                 : "Let's talk about your wedding and create something unforgettable together."}
             </p>
             <Link
-              href={`/${locale}/contact`}
+              href={localePath('contact', locale)}
               className="inline-block bg-neutral-900 hover:bg-[#C9A96E] text-white text-sm tracking-[0.2em] uppercase px-10 py-4 transition-colors duration-200"
             >
               {isEs ? 'Contáctanos' : 'Get in touch'}
