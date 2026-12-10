@@ -23,6 +23,7 @@ const MENU_ITEMS = [
   { key: 'packages',     label: 'Paquetes',     desc: 'Paquetes de servicios y precios',           icon: '📦' },
   { key: 'inquiries',    label: 'Consultas',    desc: 'Mensajes y solicitudes recibidas',          icon: '📩' },
   { key: 'blog',         label: 'Blog',         desc: 'Posts y generador de contenido con IA',     icon: '✍️' },
+  { key: 'instagram',    label: 'Instagram',    desc: 'Vista previa de las publicaciones automáticas', icon: '📱' },
 ]
 
 interface UploadResult { url: string; name: string; originalSize: number; newSize: number; saving: number }
@@ -1024,6 +1025,109 @@ function InquiriesManager() {
   )
 }
 
+// ─── Instagram Autopost Preview ─────────────────────────────────────────────
+interface IgPreviewItem { date: string; venue: string; rotation: string; post: string; stories: string[]; caption: string }
+interface IgPreview {
+  account?: { connected: boolean; lastPostAt: string | null; error?: string }
+  aiCaptions?: boolean
+  schedule?: string
+  items?: IgPreviewItem[]
+  error?: string
+}
+
+function InstagramManager() {
+  const [data, setData] = useState<IgPreview | null>(null)
+  const [loading, setLoading] = useState(true)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const res = await fetch('/api/admin/instagram/preview?days=4', { cache: 'no-store' })
+      setData(await res.json())
+    } catch {
+      setData({ error: 'No se pudo cargar la vista previa' })
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { load() }, [load])
+
+  const fmtDate = (d: string) =>
+    new Date(`${d}T12:00:00Z`).toLocaleDateString('es-DO', { weekday: 'long', day: 'numeric', month: 'long' })
+
+  return (
+    <div className="p-8">
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h2 className="text-white font-playfair text-xl font-light">Instagram automático</h2>
+          <p className="text-white/30 text-xs mt-1">
+            Se publica solo en @soulpicturesms todos los días · {data?.schedule || '7:00–8:00 pm (Punta Cana)'} · 1 post + 2 historias
+          </p>
+        </div>
+        <button onClick={load} disabled={loading}
+          className="border border-white/20 hover:border-white/50 text-white/60 hover:text-white text-xs tracking-widest uppercase px-5 py-3 transition-colors flex items-center gap-2 disabled:opacity-40">
+          {loading ? <Loader2 size={14} className="animate-spin" /> : '↻'} Otros textos de ejemplo
+        </button>
+      </div>
+
+      {data?.account && (
+        <div className={`mb-8 border px-4 py-3 text-xs ${data.account.connected ? 'border-emerald-500/30 text-emerald-300/80' : 'border-red-500/40 text-red-300'}`}>
+          {data.account.connected
+            ? <>✓ Conectado a Instagram @soulpicturesms
+                {data.account.lastPostAt && <> · Última publicación: {new Date(data.account.lastPostAt).toLocaleString('es-DO')}</>}
+                {data.aiCaptions === false && <> · Textos: frases fijas (falta OPENAI_API_KEY en Vercel)</>}
+              </>
+            : <>✗ Instagram no está conectado: {data.account.error}</>}
+        </div>
+      )}
+
+      {loading && !data ? (
+        <div className="flex items-center gap-2 text-white/30"><Loader2 size={16} className="animate-spin" /> Preparando vista previa (tarda unos segundos)...</div>
+      ) : data?.error ? (
+        <div className="text-red-300 text-sm">{data.error}</div>
+      ) : (
+        <div className="space-y-10">
+          {data?.items?.map((item, i) => (
+            <div key={item.date} className="border border-white/10 bg-white/[0.02] p-6">
+              <div className="flex items-baseline gap-3 mb-5">
+                <span className="text-[#C9A96E] text-xs tracking-[0.2em] uppercase">{i === 0 ? 'Hoy' : i === 1 ? 'Mañana' : fmtDate(item.date)}</span>
+                <span className="text-white/30 text-xs">{fmtDate(item.date)} · 📍 {item.venue || 'Punta Cana'} · foto {item.rotation}</span>
+              </div>
+              <div className="flex flex-col xl:flex-row gap-6">
+                {/* Feed post mockup */}
+                <div className="w-full max-w-[380px] bg-white text-black rounded-md overflow-hidden shrink-0">
+                  <div className="flex items-center gap-2 px-3 py-2 text-[13px] font-semibold">
+                    <span className="w-7 h-7 rounded-full bg-gradient-to-tr from-amber-400 to-pink-600 inline-block" /> soulpicturesms
+                  </div>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={item.post} alt="" className="w-full block" loading="lazy" />
+                  <div className="px-3 py-2 text-[13px] leading-snug whitespace-pre-line">
+                    <span className="font-semibold">soulpicturesms </span>{item.caption}
+                  </div>
+                </div>
+                {/* Stories */}
+                <div>
+                  <p className="text-white/40 text-[11px] tracking-widest uppercase mb-3">Historias</p>
+                  <div className="flex gap-3">
+                    {item.stories.map(s => (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img key={s} src={s} alt="" loading="lazy" className="w-[150px] aspect-[9/16] object-cover rounded-md border border-white/10" />
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))}
+          <p className="text-white/25 text-xs">
+            Las fotos son exactamente las que se publicarán. El texto es un ejemplo: la IA escribe uno nuevo, con el mismo estilo, al momento de publicar.
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ─── Blog Manager ─────────────────────────────────────────────────────────
 function BlogManager() {
   const [posts, setPosts] = useState<BlogPost[]>([])
@@ -1596,6 +1700,7 @@ export default function AdminDashboard() {
         {activeSection === 'packages' && <PackagesManager />}
         {activeSection === 'inquiries' && <InquiriesManager />}
         {activeSection === 'blog' && <BlogManager />}
+        {activeSection === 'instagram' && <InstagramManager />}
       </main>
     </div>
   )

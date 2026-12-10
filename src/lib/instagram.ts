@@ -61,6 +61,16 @@ export async function publishImage(imageUrl: string, opts: { story?: boolean; ca
   return id
 }
 
+/** Day number in Dominican Republic time (UTC-4, no DST). */
+export function drDay(date = new Date()) {
+  return Math.floor((date.getTime() - 4 * 3600_000) / 86400_000)
+}
+
+/** Calendar date (YYYY-MM-DD) for a DR day number. */
+export function drDate(day: number) {
+  return new Date(day * 86400_000).toISOString().slice(0, 10)
+}
+
 // ── Photo selection ──────────────────────────────────────────────────────────
 
 export type Wedding = { id: string; couple_name: string; venue: string; year: string; photos: string[] }

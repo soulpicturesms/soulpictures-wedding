@@ -1,0 +1,50 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { getIronSession } from 'iron-session'
+import { cookies } from 'next/headers'
+import { sessionOptions, SessionData } from '@/lib/session'
+import { buildCaption, drDate, drDay, jpegUrl, lastFeedPostAt, pickForDay } from '@/lib/instagram'
+
+export const dynamic = 'force-dynamic'
+export const maxDuration = 60
+
+/** Admin preview of the next days of automatic Instagram posts. */
+export async function GET(request: NextRequest) {
+  const session = await getIronSession<SessionData>(await cookies(), sessionOptions)
+  if (!session.isLoggedIn) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const days = Math.min(Math.max(Number(request.nextUrl.searchParams.get('days')) || 4, 1), 7)
+  const today = drDay()
+
+  let account: { connected: boolean; lastPostAt: string | null; error?: string }
+  try {
+    const last = await lastFeedPostAt()
+    account = { connected: true, lastPostAt: last ? last.toISOString() : null }
+  } catch (e) {
+    account = { connected: false, lastPostAt: null, error: e instanceof Error ? e.message : String(e) }
+  }
+
+  try {
+    const items = await Promise.all(
+      Array.from({ length: days }, async (_, i) => {
+        const day = today + i
+        const pick = await pickForDay(day)
+        return {
+          date: drDate(day),
+          venue: pick.wedding.venue,
+          rotation: `${pick.index + 1}/${pick.total}`,
+          post: jpegUrl(pick.post, 'feed'),
+          stories: pick.stories.map(s => jpegUrl(s, 'story')),
+          caption: await buildCaption(pick.wedding, day),
+        }
+      }),
+    )
+    return NextResponse.json({
+      account,
+      aiCaptions: Boolean(process.env.OPENAI_API_KEY),
+      schedule: '7:00–8:00 pm (Punta Cana)',
+      items,
+    })
+  } catch (e) {
+    return NextResponse.json({ account, error: e instanceof Error ? e.message : String(e) }, { status: 500 })
+  }
+}

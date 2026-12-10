@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
   buildCaption,
+  drDay,
   jpegUrl,
   lastFeedPostAt,
   pickForDay,
@@ -12,11 +13,6 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 300
 
 const MIN_HOURS_BETWEEN_POSTS = 18
-
-/** Day number in Dominican Republic time (UTC-4, no DST). */
-function drDay(date = new Date()) {
-  return Math.floor((date.getTime() - 4 * 3600_000) / 86400_000)
-}
 
 function isAuthorized(request: NextRequest) {
   const secret = process.env.CRON_SECRET
