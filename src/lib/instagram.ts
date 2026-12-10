@@ -98,7 +98,11 @@ export function drDate(day: number) {
 
 // ── Photo selection ──────────────────────────────────────────────────────────
 
-export type Wedding = { id: string; couple_name: string; venue: string; year: string; photos: string[] }
+export type Wedding = {
+  id: string; couple_name: string; venue: string; year: string; cover: string; photos: string[]
+  /** Candidate first slides: ⭐ photos, else the portfolio cover. */
+  covers: string[]
+}
 
 export type DailyPick = {
   wedding: Wedding
@@ -142,15 +146,39 @@ async function isVertical(src: string): Promise<boolean> {
   return vertical
 }
 
-async function loadWeddings(): Promise<Wedding[]> {
+/** Instagram photo preferences, stored in section_photos under these section keys. */
+export const IG_EXCLUDE = 'ig_exclude'
+export const IG_STAR = 'ig_star'
+
+export async function loadIgPrefs() {
   const { data, error } = await adminClient()
-    .from('weddings')
-    .select('id, couple_name, venue, year, photos')
-    .eq('visible', true)
-    .order('id')
+    .from('section_photos')
+    .select('section, url')
+    .in('section', [IG_EXCLUDE, IG_STAR])
+  if (error) throw new Error(`Supabase: ${error.message}`)
+  const excluded = new Set<string>()
+  const starred = new Set<string>()
+  for (const r of data ?? []) (r.section === IG_EXCLUDE ? excluded : starred).add(r.url)
+  return { excluded, starred }
+}
+
+async function loadWeddings(): Promise<Wedding[]> {
+  const [{ data, error }, { excluded, starred }] = await Promise.all([
+    adminClient()
+      .from('weddings')
+      .select('id, couple_name, venue, year, cover, photos')
+      .eq('visible', true)
+      .order('id'),
+    loadIgPrefs(),
+  ])
   if (error) throw new Error(`Supabase: ${error.message}`)
   const weddings = (data ?? [])
-    .map(w => ({ ...w, photos: [...new Set((w.photos ?? []).filter(Boolean))] }) as Wedding)
+    .map(w => {
+      const photos = [...new Set<string>((w.photos ?? []).filter(Boolean))].filter(p => !excluded.has(p))
+      const fav = photos.filter(p => starred.has(p))
+      const covers = fav.length ? fav : w.cover && photos.includes(w.cover) ? [w.cover] : []
+      return { ...w, photos, covers } as Wedding
+    })
     .filter(w => w.photos.length > 0)
   if (!weddings.length) throw new Error('No visible weddings with photos')
   return weddings
@@ -160,6 +188,8 @@ async function loadWeddings(): Promise<Wedding[]> {
  * Deterministic daily rotation, no database bookkeeping needed.
  * Each day features one wedding (weddings take turns); each visit to a wedding
  * moves on to its next photos: a carousel of up to 5 + 2 stories (vertical photos preferred).
+ * The first slide (grid thumbnail) is one of the wedding's ⭐ photos, else its portfolio cover.
+ * Photos marked ✕ in the admin are never used.
  */
 export async function pickForDay(day: number, weddingsInput?: Wedding[]): Promise<DailyPick> {
   const weddings = weddingsInput ?? await loadWeddings()
@@ -167,19 +197,26 @@ export async function pickForDay(day: number, weddingsInput?: Wedding[]): Promis
   const slot = ((day % W) + W) % W
   const visit = Math.floor(day / W)
   const wedding = weddings[slot]
-  const photos = wedding.photos
-  const n = photos.length
+  const n = wedding.photos.length
 
+  const cover = wedding.covers.length ? wedding.covers[((visit % wedding.covers.length) + wedding.covers.length) % wedding.covers.length] : null
+  const pool = cover ? wedding.photos.filter(p => p !== cover) : wedding.photos
+  const m = pool.length
   const perVisit = CAROUSEL_SIZE + STORIES_PER_DAY
-  const start = (((visit * perVisit) % n) + n) % n
-  const ordered = Array.from({ length: n }, (_, k) => photos[(start + k) % n])
+  const start = m ? (((visit * perVisit) % m) + m) % m : 0
+  const ordered = Array.from({ length: m }, (_, k) => pool[(start + k) % m])
 
-  const carousel = ordered.slice(0, Math.min(CAROUSEL_SIZE, n))
-  // A vertical photo makes a stronger cover (first slide = grid thumbnail).
-  const carouselVertical = await Promise.all(carousel.map(isVertical))
-  const coverIdx = carouselVertical.indexOf(true)
-  if (coverIdx > 0) carousel.unshift(...carousel.splice(coverIdx, 1))
-  const rest = ordered.slice(carousel.length)
+  let carousel: string[]
+  if (cover) {
+    carousel = [cover, ...ordered.slice(0, Math.min(CAROUSEL_SIZE, n) - 1)]
+  } else {
+    carousel = ordered.slice(0, Math.min(CAROUSEL_SIZE, n))
+    // Without a chosen cover, a vertical photo makes a stronger first slide.
+    const carouselVertical = await Promise.all(carousel.map(isVertical))
+    const coverIdx = carouselVertical.indexOf(true)
+    if (coverIdx > 0) carousel.unshift(...carousel.splice(coverIdx, 1))
+  }
+  const rest = ordered.filter(p => !carousel.includes(p))
   const restVertical = await Promise.all(rest.map(isVertical))
   const stories = [
     ...rest.filter((_, k) => restVertical[k]),

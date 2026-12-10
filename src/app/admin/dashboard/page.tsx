@@ -1025,6 +1025,92 @@ function InquiriesManager() {
   )
 }
 
+// ─── Instagram photo picker (⭐ covers / ✕ never post) ───────────────────────
+interface IgPickerWedding { id: string; couple_name: string; venue: string; cover: string; photos: string[] }
+
+function InstagramPhotoPicker() {
+  const [weddings, setWeddings] = useState<IgPickerWedding[]>([])
+  const [starred, setStarred] = useState<Set<string>>(new Set())
+  const [excluded, setExcluded] = useState<Set<string>>(new Set())
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState<string | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    fetch('/api/admin/instagram/photos', { cache: 'no-store' })
+      .then(r => r.json())
+      .then(d => {
+        if (d.error) { setError(d.error); return }
+        setWeddings(d.weddings || [])
+        setStarred(new Set(d.starred || []))
+        setExcluded(new Set(d.excluded || []))
+      })
+      .catch(() => setError('No se pudieron cargar las fotos'))
+      .finally(() => setLoading(false))
+  }, [])
+
+  const setMark = async (url: string, mark: 'star' | 'exclude' | 'none') => {
+    setSaving(url)
+    setError('')
+    try {
+      const res = await fetch('/api/admin/instagram/photos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url, mark }),
+      })
+      if (!res.ok) throw new Error((await res.json()).error || 'Error')
+      setStarred(prev => { const s = new Set(prev); if (mark === 'star') s.add(url); else s.delete(url); return s })
+      setExcluded(prev => { const s = new Set(prev); if (mark === 'exclude') s.add(url); else s.delete(url); return s })
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo guardar')
+    } finally {
+      setSaving(null)
+    }
+  }
+
+  if (loading) return <div className="flex items-center gap-2 text-white/30"><Loader2 size={16} className="animate-spin" /> Cargando fotos...</div>
+
+  return (
+    <div className="space-y-10">
+      <div className="border border-white/10 bg-white/[0.02] p-4 text-xs text-white/60 leading-relaxed">
+        <p><span className="text-[#C9A96E]">⭐ Portada:</span> fotos fuertes (pareja, emoción, lugar). Se usan como <b>primera foto</b> del carrusel, la que se ve en tu perfil.</p>
+        <p><span className="text-red-300">✕ No publicar:</span> fotos que nunca deben salir en Instagram (fiesta, invitados, etc.).</p>
+        <p className="text-white/30 mt-1">Los cambios se guardan solos. Las fotos sin marca se publican normalmente.</p>
+      </div>
+      {error && <div className="text-red-300 text-sm">{error}</div>}
+      {weddings.map(w => (
+        <div key={w.id}>
+          <div className="flex items-baseline gap-3 mb-3">
+            <h3 className="text-white font-playfair text-lg font-light">📍 {w.venue || w.couple_name}</h3>
+            <span className="text-white/30 text-xs">
+              {w.photos.length} fotos · ⭐ {w.photos.filter(p => starred.has(p)).length} · ✕ {w.photos.filter(p => excluded.has(p)).length}
+            </span>
+          </div>
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-8 gap-2">
+            {w.photos.map(p => {
+              const isStar = starred.has(p)
+              const isOut = excluded.has(p)
+              return (
+                <div key={p} className={`relative aspect-square overflow-hidden border-2 ${isStar ? 'border-[#C9A96E]' : isOut ? 'border-red-500/70' : 'border-transparent'}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={p} alt="" loading="lazy" className={`w-full h-full object-cover ${isOut ? 'opacity-25 grayscale' : ''}`} />
+                  {saving === p && <div className="absolute inset-0 bg-black/50 flex items-center justify-center"><Loader2 size={16} className="animate-spin text-white" /></div>}
+                  <div className="absolute bottom-0 inset-x-0 flex">
+                    <button onClick={() => setMark(p, isStar ? 'none' : 'star')} title="Portada"
+                      className={`flex-1 py-1 text-sm ${isStar ? 'bg-[#C9A96E] text-black' : 'bg-black/60 text-white/70 hover:bg-black/80'}`}>⭐</button>
+                    <button onClick={() => setMark(p, isOut ? 'none' : 'exclude')} title="No publicar"
+                      className={`flex-1 py-1 text-sm ${isOut ? 'bg-red-600 text-white' : 'bg-black/60 text-white/70 hover:bg-black/80'}`}>✕</button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 // ─── Instagram Autopost Preview ─────────────────────────────────────────────
 interface IgPreviewItem { date: string; venue: string; rotation: string; carousel: string[]; stories: string[]; caption: string }
 interface IgPreview {
@@ -1039,6 +1125,7 @@ interface IgPreview {
 function InstagramManager() {
   const [data, setData] = useState<IgPreview | null>(null)
   const [loading, setLoading] = useState(true)
+  const [tab, setTab] = useState<'preview' | 'photos'>('preview')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -1072,6 +1159,14 @@ function InstagramManager() {
         </button>
       </div>
 
+      <div className="flex gap-2 mb-6">
+        {([['preview', 'Vista previa'], ['photos', 'Elegir fotos ⭐ / ✕']] as const).map(([k, l]) => (
+          <button key={k} onClick={() => { setTab(k); if (k === 'preview') load() }}
+            className={`text-xs tracking-widest uppercase px-4 py-2 border transition-colors ${tab === k ? 'border-[#C9A96E] text-[#C9A96E]' : 'border-white/15 text-white/50 hover:text-white'}`}>{l}</button>
+        ))}
+      </div>
+
+      {tab === 'photos' ? <InstagramPhotoPicker /> : <>
       {data?.account && (
         <div className={`mb-8 border px-4 py-3 text-xs ${data.account.connected ? 'border-emerald-500/30 text-emerald-300/80' : 'border-red-500/40 text-red-300'}`}>
           {data.account.connected
@@ -1133,6 +1228,7 @@ function InstagramManager() {
           </p>
         </div>
       )}
+      </>}
     </div>
   )
 }
