@@ -5,6 +5,9 @@ import { SITE_URL } from '@/lib/seo'
 
 const GRAPH = 'https://graph.facebook.com/v27.0'
 
+/** Bump when the image design changes, so CDN-cached renders are not reused. */
+const DESIGN_VERSION = '3'
+
 /** Instagram professional account @soulpicturesms (linked to the "Soul Pictures MS" page). */
 export const IG_USER_ID = process.env.INSTAGRAM_USER_ID || '17841405452946692'
 
@@ -39,7 +42,7 @@ export async function lastFeedPostAt(): Promise<Date | null> {
 }
 
 async function waitUntilReady(creationId: string) {
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 30; i++) {
     const r = await graph<{ status_code: string }>(creationId, 'GET', { fields: 'status_code' })
     if (r.status_code === 'FINISHED') return
     if (r.status_code === 'ERROR' || r.status_code === 'EXPIRED') {
@@ -47,19 +50,41 @@ async function waitUntilReady(creationId: string) {
     }
     await new Promise(res => setTimeout(res, 2000))
   }
-  throw new Error(`Media container ${creationId} not ready after 40s`)
+  throw new Error(`Media container ${creationId} not ready after 60s`)
 }
 
-/** Publish one image (feed post or story). Returns the published media id. */
-export async function publishImage(imageUrl: string, opts: { story?: boolean; caption?: string }) {
-  const params: Record<string, string> = { image_url: imageUrl }
-  if (opts.story) params.media_type = 'STORIES'
-  if (opts.caption) params.caption = opts.caption
-  const { id: creationId } = await graph<{ id: string }>(`${IG_USER_ID}/media`, 'POST', params)
+async function publishContainer(creationId: string) {
   await waitUntilReady(creationId)
   const { id } = await graph<{ id: string }>(`${IG_USER_ID}/media_publish`, 'POST', { creation_id: creationId })
   return id
 }
+
+/** Feed post: a carousel when there are 2+ images, otherwise a single image. */
+export async function publishFeed(imageUrls: string[], caption: string) {
+  if (imageUrls.length === 1) {
+    const { id } = await graph<{ id: string }>(`${IG_USER_ID}/media`, 'POST', { image_url: imageUrls[0], caption })
+    return publishContainer(id)
+  }
+  const children: string[] = []
+  for (const image_url of imageUrls.slice(0, 10)) {
+    const { id } = await graph<{ id: string }>(`${IG_USER_ID}/media`, 'POST', { image_url, is_carousel_item: 'true' })
+    children.push(id)
+  }
+  for (const id of children) await waitUntilReady(id)
+  const { id } = await graph<{ id: string }>(`${IG_USER_ID}/media`, 'POST', {
+    media_type: 'CAROUSEL',
+    children: children.join(','),
+    caption,
+  })
+  return publishContainer(id)
+}
+
+export async function publishStory(imageUrl: string) {
+  const { id } = await graph<{ id: string }>(`${IG_USER_ID}/media`, 'POST', { image_url: imageUrl, media_type: 'STORIES' })
+  return publishContainer(id)
+}
+
+// ── Dates ────────────────────────────────────────────────────────────────────
 
 /** Day number in Dominican Republic time (UTC-4, no DST). */
 export function drDay(date = new Date()) {
@@ -77,78 +102,160 @@ export type Wedding = { id: string; couple_name: string; venue: string; year: st
 
 export type DailyPick = {
   wedding: Wedding
-  post: string
+  carousel: string[]
   stories: string[]
-  index: number
-  total: number
+  /** e.g. "3/7 · visit 2" for the admin preview */
+  rotation: string
 }
 
-/**
- * Deterministic daily rotation, no database bookkeeping needed:
- * photos are interleaved across weddings (1st photo of each wedding, then the 2nd, …)
- * so consecutive days show different weddings. Stories use other photos of the same wedding.
- */
-export async function pickForDay(day: number): Promise<DailyPick> {
+const CAROUSEL_SIZE = 5
+const STORIES_PER_DAY = 2
+
+function absolute(src: string) {
+  return src.startsWith('/') ? `${SITE_URL}${src}` : src
+}
+
+/** Reads width/height from the first bytes of a WebP file (no full download). */
+function webpDims(b: Buffer): { w: number; h: number } | null {
+  if (b.length < 30 || b.toString('ascii', 0, 4) !== 'RIFF' || b.toString('ascii', 8, 12) !== 'WEBP') return null
+  const chunk = b.toString('ascii', 12, 16)
+  if (chunk === 'VP8X') return { w: 1 + b.readUIntLE(24, 3), h: 1 + b.readUIntLE(27, 3) }
+  if (chunk === 'VP8 ') return { w: b.readUInt16LE(26) & 0x3fff, h: b.readUInt16LE(28) & 0x3fff }
+  if (chunk === 'VP8L') {
+    return { w: 1 + ((b[22] | (b[23] << 8)) & 0x3fff), h: 1 + (((b[23] >> 6) | (b[24] << 2) | (b[25] << 10)) & 0x3fff) }
+  }
+  return null
+}
+
+const orientationCache = new Map<string, boolean>()
+
+async function isVertical(src: string): Promise<boolean> {
+  const cached = orientationCache.get(src)
+  if (cached !== undefined) return cached
+  let vertical = false
+  try {
+    const res = await fetch(absolute(src), { headers: { Range: 'bytes=0-63' } })
+    const dims = webpDims(Buffer.from(await res.arrayBuffer()))
+    vertical = dims ? dims.h > dims.w : false
+  } catch {}
+  orientationCache.set(src, vertical)
+  return vertical
+}
+
+async function loadWeddings(): Promise<Wedding[]> {
   const { data, error } = await adminClient()
     .from('weddings')
     .select('id, couple_name, venue, year, photos')
     .eq('visible', true)
     .order('id')
   if (error) throw new Error(`Supabase: ${error.message}`)
-
   const weddings = (data ?? [])
-    .map(w => ({ ...w, photos: (w.photos ?? []).filter(Boolean) }) as Wedding)
+    .map(w => ({ ...w, photos: [...new Set((w.photos ?? []).filter(Boolean))] }) as Wedding)
     .filter(w => w.photos.length > 0)
   if (!weddings.length) throw new Error('No visible weddings with photos')
+  return weddings
+}
 
-  const queue: { w: Wedding; i: number }[] = []
-  const maxLen = Math.max(...weddings.map(w => w.photos.length))
-  for (let i = 0; i < maxLen; i++) {
-    for (const w of weddings) if (i < w.photos.length) queue.push({ w, i })
-  }
+/**
+ * Deterministic daily rotation, no database bookkeeping needed.
+ * Each day features one wedding (weddings take turns); each visit to a wedding
+ * moves on to its next photos: a carousel of up to 5 + 2 stories (vertical photos preferred).
+ */
+export async function pickForDay(day: number, weddingsInput?: Wedding[]): Promise<DailyPick> {
+  const weddings = weddingsInput ?? await loadWeddings()
+  const W = weddings.length
+  const slot = ((day % W) + W) % W
+  const visit = Math.floor(day / W)
+  const wedding = weddings[slot]
+  const photos = wedding.photos
+  const n = photos.length
 
-  const index = ((day % queue.length) + queue.length) % queue.length
-  const { w, i } = queue[index]
-  const n = w.photos.length
-  const stories: string[] = []
-  for (const offset of [Math.ceil(n / 3), Math.ceil((2 * n) / 3)]) {
-    const p = w.photos[(i + offset) % n]
-    if (p !== w.photos[i] && !stories.includes(p)) stories.push(p)
-  }
-  return { wedding: w, post: w.photos[i], stories, index, total: queue.length }
+  const perVisit = CAROUSEL_SIZE + STORIES_PER_DAY
+  const start = (((visit * perVisit) % n) + n) % n
+  const ordered = Array.from({ length: n }, (_, k) => photos[(start + k) % n])
+
+  const carousel = ordered.slice(0, Math.min(CAROUSEL_SIZE, n))
+  // A vertical photo makes a stronger cover (first slide = grid thumbnail).
+  const carouselVertical = await Promise.all(carousel.map(isVertical))
+  const coverIdx = carouselVertical.indexOf(true)
+  if (coverIdx > 0) carousel.unshift(...carousel.splice(coverIdx, 1))
+  const rest = ordered.slice(carousel.length)
+  const restVertical = await Promise.all(rest.map(isVertical))
+  const stories = [
+    ...rest.filter((_, k) => restVertical[k]),
+    ...rest.filter((_, k) => !restVertical[k]),
+    ...carousel.slice(1),
+  ].slice(0, STORIES_PER_DAY)
+
+  return { wedding, carousel, stories, rotation: `boda ${slot + 1} de ${W}` }
+}
+
+/** Picks for several consecutive days with a single database read. */
+export async function pickForDays(firstDay: number, count: number) {
+  const weddings = await loadWeddings()
+  return Promise.all(Array.from({ length: count }, (_, i) => pickForDay(firstDay + i, weddings)))
 }
 
 /** Public JPEG URL Instagram can fetch (Instagram does not accept WebP). */
 export function jpegUrl(src: string, format: 'feed' | 'story') {
-  return `${SITE_URL}/api/instagram/image?format=${format}&src=${encodeURIComponent(src)}`
+  return `${SITE_URL}/api/instagram/image?v=${DESIGN_VERSION}&format=${format}&src=${encodeURIComponent(src)}`
 }
+
+/** Last OpenAI error (shown in the admin preview to explain fixed-phrase captions). */
+export let lastCaptionError: string | null = null
 
 // ── Captions ─────────────────────────────────────────────────────────────────
 
-const HASHTAGS =
-  '#puntacanawedding #puntacanaweddingphotographer #destinationwedding #dominicanrepublicwedding ' +
-  '#capcana #bavaro #beachwedding #caribbeanwedding #weddingphotographer #bodaenlaplaya #bodapuntacana #soulpictures'
+const CORE_TAGS = ['#puntacanawedding', '#puntacanaweddingphotographer', '#destinationwedding', '#soulpictures']
+const TAG_POOL = [
+  '#dominicanrepublicwedding', '#capcana', '#bavaro', '#beachwedding', '#caribbeanwedding',
+  '#weddingphotographer', '#destinationweddingphotographer', '#bodaenlaplaya', '#bodapuntacana',
+  '#weddinginspiration', '#bridetobe', '#engaged', '#puntacana', '#weddingvideographer',
+  '#luxurywedding', '#tropicalwedding', '#weddingday', '#justmarried', '#beachbride', '#bodadedestino',
+]
+
+function hashtags(day: number, venue: string) {
+  const picked: string[] = []
+  for (let k = 0; picked.length < 10 && k < TAG_POOL.length; k++) {
+    picked.push(TAG_POOL[(day * 7 + k * 3) % TAG_POOL.length])
+  }
+  const venueTag = venue ? '#' + venue.toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '') : ''
+  return [...new Set([...CORE_TAGS, ...(venueTag.length > 3 ? [venueTag] : []), ...picked])].join(' ')
+}
 
 const FALLBACKS: [string, string][] = [
   ['Some moments only happen once. We are there to keep them forever.', 'Hay momentos que pasan una sola vez. Nosotros estamos para guardarlos para siempre.'],
-  ['Barefoot in the sand, the Caribbean as your witness.', 'Descalzos en la arena, con el Caribe como testigo.'],
+  ['Barefoot in the sand, with the Caribbean as your witness.', 'Descalzos en la arena, con el Caribe como testigo.'],
   ['Real emotions, real light, real love.', 'Emociones reales, luz real, amor real.'],
-  ['Your story, told through light in Punta Cana.', 'Tu historia, contada con luz en Punta Cana.'],
-  ['The little details make the biggest memories.', 'Los pequeños detalles hacen los recuerdos más grandes.'],
+  ['Your story, told through light.', 'Tu historia, contada con luz.'],
+  ['The little details become the biggest memories.', 'Los pequeños detalles se convierten en los recuerdos más grandes.'],
+  ['Golden hour, salty air and a love worth remembering.', 'Hora dorada, brisa del mar y un amor que vale la pena recordar.'],
+  ['Not posed. Just felt.', 'Nada posado. Todo sentido.'],
+  ['The day goes by in a blink. The photographs stay for a lifetime.', 'El día pasa en un parpadeo. Las fotos se quedan para toda la vida.'],
+  ['Where the palm trees meet forever.', 'Donde las palmeras se encuentran con el para siempre.'],
+  ['Every glance, every laugh, every tear — kept.', 'Cada mirada, cada risa, cada lágrima — guardadas.'],
+  ['A love story written by the sea.', 'Una historia de amor escrita junto al mar.'],
+  ['We don\'t just take photos. We keep feelings.', 'No solo tomamos fotos. Guardamos sentimientos.'],
 ]
 
-function fallbackCaption(venue: string, day: number) {
-  const [en, es] = FALLBACKS[((day % FALLBACKS.length) + FALLBACKS.length) % FALLBACKS.length]
-  const where = venue ? ` 📍 ${venue}` : ' 📍 Punta Cana, Dominican Republic'
-  return `${en}${where}\n\n${es}\n\n` +
-    `📸 Wedding photo & video in Punta Cana — 2,000+ weddings.\n` +
-    `Fotografía y video de bodas en Punta Cana — más de 2.000 bodas.\n` +
-    `🔗 soulpicturesms.com\n\n${HASHTAGS}`
+const CTAS: [string, string][] = [
+  ['Planning your Punta Cana wedding? Check our availability — link in bio.', '¿Planeando tu boda en Punta Cana? Consulta nuestra disponibilidad — enlace en la bio.'],
+  ['Dates for next season are filling up. Message us or visit soulpicturesms.com', 'Las fechas de la próxima temporada se están llenando. Escríbenos o visita soulpicturesms.com'],
+  ['Photo & video for destination weddings — 2,000+ weddings captured.', 'Foto y video para bodas de destino — más de 2.000 bodas.'],
+]
+
+function fallbackCaption(venue: string, day: number, slides: number) {
+  const pick = <T,>(arr: T[], salt = 0) => arr[(((day + salt) % arr.length) + arr.length) % arr.length]
+  const [en, es] = pick(FALLBACKS)
+  const [ctaEn, ctaEs] = pick(CTAS, 1)
+  const where = `📍 ${venue || 'Punta Cana, Dominican Republic'}`
+  const swipe = slides > 1 ? '\n\nSwipe → / Desliza →' : ''
+  return `${en}\n${where}\n\n${es}${swipe}\n\n${ctaEn}\n${ctaEs}\n.\n.\n${hashtags(day, venue)}`
 }
 
-export async function buildCaption(wedding: Wedding, day: number): Promise<string> {
+export async function buildCaption(wedding: Wedding, day: number, slides = 1): Promise<string> {
   const apiKey = process.env.OPENAI_API_KEY
-  if (!apiKey) return fallbackCaption(wedding.venue, day)
+  if (!apiKey) return fallbackCaption(wedding.venue, day, slides)
   try {
     const openai = new OpenAI({ apiKey })
     const completion = await openai.chat.completions.create({
@@ -160,26 +267,30 @@ export async function buildCaption(wedding: Wedding, day: number): Promise<strin
           role: 'system',
           content:
             'You write Instagram captions for Soul Pictures, a luxury destination wedding photographer & videographer in Punta Cana, Dominican Republic (2,000+ weddings). ' +
-            'Tone: warm, elegant, emotional, never cheesy. Reply with the caption only.',
+            'Tone: warm, elegant, emotional, never cheesy. Short sentences. Reply with the caption only.',
         },
         {
           role: 'user',
           content:
-            `Write a caption for a wedding photo taken at: ${wedding.venue || 'Punta Cana'}.\n` +
-            'Format:\n' +
-            '1) 1–2 short sentences in English (one emoji max) + a line with 📍 and the venue.\n' +
-            '2) The same idea in natural Spanish (not a literal translation).\n' +
-            '3) A short call to action in English and Spanish to book / check availability at soulpicturesms.com (link in bio).\n' +
+            `Write a caption for a ${slides > 1 ? `${slides}-photo carousel` : 'photo'} from a wedding at: ${wedding.venue || 'Punta Cana'}.\n` +
+            'Format exactly:\n' +
+            'Line 1: one evocative sentence in English (max one emoji).\n' +
+            `Line 2: 📍 ${wedding.venue || 'Punta Cana'}\n` +
+            'Blank line, then the same idea in natural Spanish (not a literal translation).\n' +
+            (slides > 1 ? 'Blank line, then: Swipe → / Desliza →\n' : '') +
+            'Blank line, then a short call to action in English and one in Spanish to check availability (link in bio / soulpicturesms.com).\n' +
             'Do NOT include hashtags or the couple\'s names. Do not invent facts.',
         },
       ],
     })
+    lastCaptionError = null
     const text = completion.choices[0]?.message?.content?.trim()
-    if (!text) return fallbackCaption(wedding.venue, day)
-    return `${text}\n\n${HASHTAGS}`.slice(0, 2200)
+    if (!text) return fallbackCaption(wedding.venue, day, slides)
+    return `${text}\n.\n.\n${hashtags(day, wedding.venue)}`.slice(0, 2200)
   } catch (e) {
-    console.error('[instagram] caption generation failed, using fallback:', e)
-    return fallbackCaption(wedding.venue, day)
+    lastCaptionError = e instanceof Error ? e.message : String(e)
+    console.error('[instagram] caption generation failed, using fallback:', lastCaptionError)
+    return fallbackCaption(wedding.venue, day, slides)
   }
 }
 

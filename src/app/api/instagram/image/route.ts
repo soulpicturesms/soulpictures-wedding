@@ -1,12 +1,17 @@
 import { NextRequest } from 'next/server'
 import sharp from 'sharp'
 import { SITE_URL } from '@/lib/seo'
+import { STORY_OVERLAY_PNG_BASE64 } from '@/lib/instagram-overlay'
 
 export const maxDuration = 30
 
-const FEED_W = 1080
-const STORY_W = 1080
-const STORY_H = 1920
+/** Brand "gallery print" background. */
+const CREAM = { r: 246, g: 241, b: 234, alpha: 1 }
+
+// Feed: 4:5 portrait canvas, photo framed with an even margin.
+const FEED = { w: 1080, h: 1350, margin: 48 }
+// Story: 9:16 canvas; photo area between the branding at the top and bottom.
+const STORY = { w: 1080, h: 1920, areaTop: 340, areaBottom: 1580, side: 72 }
 
 /** Only our own photos may be converted (no open image proxy). */
 function resolveSource(src: string): string | null {
@@ -22,9 +27,29 @@ function resolveSource(src: string): string | null {
 }
 
 /**
- * Serves a site photo as a JPEG that Instagram accepts.
- * feed:  1080px wide, aspect ratio clamped to Instagram's 4:5 … 1.91:1
- * story: 1080×1920, photo centered over a blurred copy of itself
+ * Vertical photos are shown whole; horizontal photos get a gentle smart crop
+ * (to `landscapeRatio`) so they fill more of the frame.
+ */
+async function framed(
+  input: Buffer, canvasW: number, canvasH: number, boxW: number, boxH: number, centerY: number, landscapeRatio: number,
+) {
+  const meta = await sharp(input).rotate().metadata()
+  const w = meta.autoOrient?.width ?? meta.width ?? 1
+  const h = meta.autoOrient?.height ?? meta.height ?? 1
+  const img = sharp(input).rotate()
+  const resized = w > h
+    ? img.resize(Math.min(boxW, Math.round(boxH * landscapeRatio)), Math.round(Math.min(boxW, boxH * landscapeRatio) / landscapeRatio), { fit: 'cover', position: 'attention' })
+    : img.resize(boxW, boxH, { fit: 'inside' })
+  const photo = await resized.toBuffer({ resolveWithObject: true })
+  const left = Math.round((canvasW - photo.info.width) / 2)
+  const top = Math.round(centerY - photo.info.height / 2)
+  return { photo: photo.data, left, top }
+}
+
+/**
+ * Serves a site photo as an Instagram-ready JPEG in the Soul Pictures editorial style.
+ * feed:  1080×1350 cream canvas, photo centered with an even margin (horizontal photos smart-cropped to 4:3)
+ * story: 1080×1920 cream canvas, photo centered between the Soul Pictures branding (horizontal photos smart-cropped to square)
  */
 export async function GET(request: NextRequest) {
   const src = request.nextUrl.searchParams.get('src') || ''
@@ -35,31 +60,27 @@ export async function GET(request: NextRequest) {
   const res = await fetch(sourceUrl)
   if (!res.ok) return new Response('Source not found', { status: 404 })
   const input = Buffer.from(await res.arrayBuffer())
-  const base = sharp(input).rotate()
-  const meta = await base.metadata()
-  const w = meta.autoOrient?.width ?? meta.width ?? 1
-  const h = meta.autoOrient?.height ?? meta.height ?? 1
 
   let output: Buffer
   if (format === 'feed') {
-    const ratio = w / h
-    const target = ratio < 0.8 ? 0.8 : ratio > 1.91 ? 1.91 : ratio
-    output = await base
-      .resize(FEED_W, Math.round(FEED_W / target), { fit: 'cover', position: 'attention' })
-      .jpeg({ quality: 90, mozjpeg: true })
+    const { photo, left, top } = await framed(
+      input, FEED.w, FEED.h, FEED.w - 2 * FEED.margin, FEED.h - 2 * FEED.margin, FEED.h / 2, 4 / 3,
+    )
+    output = await sharp({ create: { width: FEED.w, height: FEED.h, channels: 4, background: CREAM } })
+      .composite([{ input: photo, left, top }])
+      .jpeg({ quality: 92, mozjpeg: true })
       .toBuffer()
   } else {
-    const background = await sharp(input).rotate()
-      .resize(STORY_W, STORY_H, { fit: 'cover' })
-      .blur(40)
-      .modulate({ brightness: 0.7 })
-      .toBuffer()
-    const foreground = await sharp(input).rotate()
-      .resize(STORY_W, STORY_H, { fit: 'inside' })
-      .toBuffer()
-    output = await sharp(background)
-      .composite([{ input: foreground, gravity: 'center' }])
-      .jpeg({ quality: 90, mozjpeg: true })
+    const areaH = STORY.areaBottom - STORY.areaTop
+    const { photo, left, top } = await framed(
+      input, STORY.w, STORY.h, STORY.w - 2 * STORY.side, areaH, STORY.areaTop + areaH / 2, 1,
+    )
+    output = await sharp({ create: { width: STORY.w, height: STORY.h, channels: 4, background: CREAM } })
+      .composite([
+        { input: photo, left, top },
+        { input: Buffer.from(STORY_OVERLAY_PNG_BASE64, 'base64'), left: 0, top: 0 },
+      ])
+      .jpeg({ quality: 92, mozjpeg: true })
       .toBuffer()
   }
 

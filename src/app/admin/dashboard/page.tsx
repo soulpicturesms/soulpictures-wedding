@@ -1026,10 +1026,11 @@ function InquiriesManager() {
 }
 
 // ─── Instagram Autopost Preview ─────────────────────────────────────────────
-interface IgPreviewItem { date: string; venue: string; rotation: string; post: string; stories: string[]; caption: string }
+interface IgPreviewItem { date: string; venue: string; rotation: string; carousel: string[]; stories: string[]; caption: string }
 interface IgPreview {
   account?: { connected: boolean; lastPostAt: string | null; error?: string }
   aiCaptions?: boolean
+  aiError?: string | null
   schedule?: string
   items?: IgPreviewItem[]
   error?: string
@@ -1062,7 +1063,7 @@ function InstagramManager() {
         <div>
           <h2 className="text-white font-playfair text-xl font-light">Instagram automático</h2>
           <p className="text-white/30 text-xs mt-1">
-            Se publica solo en @soulpicturesms todos los días · {data?.schedule || '7:00–8:00 pm (Punta Cana)'} · 1 post + 2 historias
+            Se publica solo en @soulpicturesms todos los días · {data?.schedule || '7:00–8:00 pm (Punta Cana)'} · 1 carrusel (5 fotos) + 2 historias
           </p>
         </div>
         <button onClick={load} disabled={loading}
@@ -1077,6 +1078,7 @@ function InstagramManager() {
             ? <>✓ Conectado a Instagram @soulpicturesms
                 {data.account.lastPostAt && <> · Última publicación: {new Date(data.account.lastPostAt).toLocaleString('es-DO')}</>}
                 {data.aiCaptions === false && <> · Textos: frases fijas (falta OPENAI_API_KEY en Vercel)</>}
+                {data.aiError && <span className="text-amber-300/80"> · Textos: frases fijas porque OpenAI dio error: {data.aiError}</span>}
               </>
             : <>✗ Instagram no está conectado: {data.account.error}</>}
         </div>
@@ -1100,8 +1102,15 @@ function InstagramManager() {
                   <div className="flex items-center gap-2 px-3 py-2 text-[13px] font-semibold">
                     <span className="w-7 h-7 rounded-full bg-gradient-to-tr from-amber-400 to-pink-600 inline-block" /> soulpicturesms
                   </div>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={item.post} alt="" className="w-full block" loading="lazy" />
+                  <div className="flex overflow-x-auto snap-x snap-mandatory">
+                    {item.carousel.map((src, k) => (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img key={src} src={src} alt={`Foto ${k + 1}`} loading="lazy" className="w-full shrink-0 snap-center block" />
+                    ))}
+                  </div>
+                  {item.carousel.length > 1 && (
+                    <p className="text-center text-[11px] text-black/40 pt-1">{item.carousel.length} fotos · desliza → para ver todas</p>
+                  )}
                   <div className="px-3 py-2 text-[13px] leading-snug whitespace-pre-line">
                     <span className="font-semibold">soulpicturesms </span>{item.caption}
                   </div>

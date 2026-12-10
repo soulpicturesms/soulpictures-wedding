@@ -5,7 +5,8 @@ import {
   jpegUrl,
   lastFeedPostAt,
   pickForDay,
-  publishImage,
+  publishFeed,
+  publishStory,
   sendFailureAlert,
 } from '@/lib/instagram'
 
@@ -22,7 +23,7 @@ function isAuthorized(request: NextRequest) {
 }
 
 /**
- * Daily Instagram autopost: 1 feed post + up to 2 stories from the portfolio.
+ * Daily Instagram autopost: 1 carousel post (up to 5 photos of one wedding) + 2 stories.
  * Triggered by Vercel Cron (see vercel.json).
  * GET ?dry=1 shows what would be posted today without publishing anything.
  */
@@ -36,8 +37,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       dryRun: true,
       venue: pick.wedding.venue,
-      rotation: `${pick.index + 1}/${pick.total}`,
-      post: jpegUrl(pick.post, 'feed'),
+      rotation: pick.rotation,
+      carousel: pick.carousel.map(p => jpegUrl(p, 'feed')),
       stories: pick.stories.map(s => jpegUrl(s, 'story')),
     })
   }
@@ -52,14 +53,14 @@ export async function GET(request: NextRequest) {
     }
 
     const pick = await pickForDay(day)
-    const caption = await buildCaption(pick.wedding, day)
-    const postId = await publishImage(jpegUrl(pick.post, 'feed'), { caption })
+    const caption = await buildCaption(pick.wedding, day, pick.carousel.length)
+    const postId = await publishFeed(pick.carousel.map(p => jpegUrl(p, 'feed')), caption)
 
     const storyIds: string[] = []
     const storyErrors: string[] = []
     for (const s of pick.stories) {
       try {
-        storyIds.push(await publishImage(jpegUrl(s, 'story'), { story: true }))
+        storyIds.push(await publishStory(jpegUrl(s, 'story')))
       } catch (e) {
         storyErrors.push(e instanceof Error ? e.message : String(e))
       }
