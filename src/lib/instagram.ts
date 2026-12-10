@@ -238,6 +238,129 @@ export function jpegUrl(src: string, format: 'feed' | 'story') {
   return `${SITE_URL}/api/instagram/image?v=${DESIGN_VERSION}&format=${format}&src=${encodeURIComponent(src)}`
 }
 
+// ── AI photo curation ────────────────────────────────────────────────────────
+// Each photo is reviewed once by an OpenAI vision model. The result is stored as
+// an `ig_reviewed` row (sort_order = score 1–10, filename = category). Photos the AI
+// rejects get an ✕ (ig_exclude) and the best photos of each wedding get a ⭐ (ig_star),
+// unless the wedding was already starred. Manual marks in the admin always win.
+
+export const IG_REVIEWED = 'ig_reviewed'
+const IG_AUTOSTAR = 'ig_autostar' // url = wedding id: AI stars already assigned for that wedding
+
+const COVER_CATEGORIES = ['couple', 'bride', 'ceremony', 'venue', 'first_dance']
+
+type Review = { score: number; category: string; exclude: boolean }
+
+async function reviewPhoto(openai: OpenAI, url: string): Promise<Review> {
+  const completion = await openai.chat.completions.create({
+    model: 'gpt-4o-mini',
+    max_tokens: 120,
+    temperature: 0,
+    response_format: { type: 'json_object' },
+    messages: [
+      {
+        role: 'system',
+        content:
+          'You curate the Instagram feed of a luxury destination wedding photographer in Punta Cana. ' +
+          'Judge each photo for that feed. Reply with JSON only: ' +
+          '{"score": 1-10, "category": one of "couple","bride","groom","ceremony","venue","details","getting_ready","first_dance","party","guests","group","other", "exclude": true|false}. ' +
+          'score = how strong and elegant this photo is as an Instagram post for attracting new couples (10 = stunning romantic couple shot or breathtaking venue). ' +
+          'exclude = true if it should never be posted: shirtless or undressed people, drunk or messy party moments, unflattering expressions, ' +
+          'photos focused on guests rather than the couple, blurry or poorly composed shots.',
+      },
+      { role: 'user', content: [{ type: 'image_url', image_url: { url, detail: 'low' } }] },
+    ],
+  })
+  const raw = JSON.parse(completion.choices[0]?.message?.content || '{}')
+  const score = Math.min(10, Math.max(1, Math.round(Number(raw.score) || 5)))
+  return { score, category: String(raw.category || 'other').slice(0, 40), exclude: raw.exclude === true }
+}
+
+/**
+ * Reviews photos not yet seen by the AI (at most `maxPhotos` per call) and assigns ⭐/✕.
+ * Safe to call repeatedly: already-reviewed photos are skipped.
+ */
+export async function reviewNewPhotos(maxPhotos = 30) {
+  const apiKey = process.env.OPENAI_API_KEY
+  if (!apiKey) throw new Error('OPENAI_API_KEY is not configured')
+  const db = adminClient()
+  const [{ data: weddings, error: wErr }, { data: rows, error: rErr }] = await Promise.all([
+    db.from('weddings').select('id, photos').eq('visible', true).order('id'),
+    db.from('section_photos').select('section, url, filename, sort_order').in('section', [IG_REVIEWED, IG_STAR, IG_EXCLUDE, IG_AUTOSTAR]),
+  ])
+  if (wErr) throw new Error(`Supabase: ${wErr.message}`)
+  if (rErr) throw new Error(`Supabase: ${rErr.message}`)
+
+  const reviews = new Map<string, Review>()
+  const starred = new Set<string>()
+  const excluded = new Set<string>()
+  const autostarred = new Set<string>()
+  for (const r of rows ?? []) {
+    if (r.section === IG_REVIEWED) reviews.set(r.url, { score: r.sort_order, category: r.filename, exclude: false })
+    else if (r.section === IG_STAR) starred.add(r.url)
+    else if (r.section === IG_EXCLUDE) excluded.add(r.url)
+    else autostarred.add(r.url)
+  }
+
+  const allPhotos = [...new Set((weddings ?? []).flatMap(w => (w.photos ?? []) as string[]).filter(Boolean))]
+  const todo = allPhotos.filter(p => !reviews.has(p))
+  const batch = todo.slice(0, maxPhotos)
+  const openai = new OpenAI({ apiKey })
+  let newlyExcluded = 0
+  const errors: string[] = []
+
+  for (let i = 0; i < batch.length; i += 5) {
+    await Promise.all(batch.slice(i, i + 5).map(async url => {
+      try {
+        const r = await reviewPhoto(openai, absolute(url))
+        const inserts: { section: string; url: string; filename: string; sort_order: number }[] = [
+          { section: IG_REVIEWED, url, filename: r.category, sort_order: r.score },
+        ]
+        if (r.exclude && !starred.has(url) && !excluded.has(url)) {
+          inserts.push({ section: IG_EXCLUDE, url, filename: '', sort_order: 0 })
+          excluded.add(url)
+          newlyExcluded++
+        }
+        const { error } = await db.from('section_photos').insert(inserts)
+        if (error) throw new Error(error.message)
+        reviews.set(url, r)
+      } catch (e) {
+        errors.push(`${url.split('/').pop()}: ${e instanceof Error ? e.message : e}`)
+      }
+    }))
+  }
+
+  // ⭐ the best photos of each fully reviewed wedding that has no stars yet.
+  let newlyStarred = 0
+  for (const w of weddings ?? []) {
+    const photos = ((w.photos ?? []) as string[]).filter(Boolean)
+    if (!photos.length || autostarred.has(w.id) || photos.some(p => starred.has(p))) continue
+    if (!photos.every(p => reviews.has(p))) continue
+    const candidates = photos
+      .filter(p => !excluded.has(p))
+      .map(p => ({ p, ...reviews.get(p)! }))
+      .sort((a, b) => b.score - a.score)
+    const covers = candidates.filter(c => COVER_CATEGORIES.includes(c.category) && c.score >= 7).slice(0, 3)
+    const picks = (covers.length ? covers : candidates.slice(0, 1)).map(c => c.p)
+    const inserts = [
+      ...picks.map(url => ({ section: IG_STAR, url, filename: '', sort_order: 0 })),
+      { section: IG_AUTOSTAR, url: w.id, filename: '', sort_order: 0 },
+    ]
+    const { error } = await db.from('section_photos').insert(inserts)
+    if (error) errors.push(`stars ${w.id}: ${error.message}`)
+    else newlyStarred += picks.length
+  }
+
+  if (errors.length) console.error('[instagram] review errors:', errors.slice(0, 5))
+  return {
+    reviewed: batch.length - errors.length,
+    excluded: newlyExcluded,
+    starred: newlyStarred,
+    remaining: todo.length - batch.length,
+    errors: errors.length,
+  }
+}
+
 /** Last OpenAI error (shown in the admin preview to explain fixed-phrase captions). */
 export let lastCaptionError: string | null = null
 

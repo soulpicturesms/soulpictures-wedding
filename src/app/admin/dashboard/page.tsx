@@ -1036,8 +1036,11 @@ function InstagramPhotoPicker() {
   const [saving, setSaving] = useState<string | null>(null)
   const [error, setError] = useState('')
 
-  useEffect(() => {
-    fetch('/api/admin/instagram/photos', { cache: 'no-store' })
+  const [reviewing, setReviewing] = useState(false)
+  const [reviewMsg, setReviewMsg] = useState('')
+
+  const loadPhotos = useCallback(() => {
+    return fetch('/api/admin/instagram/photos', { cache: 'no-store' })
       .then(r => r.json())
       .then(d => {
         if (d.error) { setError(d.error); return }
@@ -1048,6 +1051,25 @@ function InstagramPhotoPicker() {
       .catch(() => setError('No se pudieron cargar las fotos'))
       .finally(() => setLoading(false))
   }, [])
+
+  useEffect(() => { loadPhotos() }, [loadPhotos])
+
+  const runReview = async () => {
+    setReviewing(true)
+    setReviewMsg('')
+    try {
+      const r = await (await fetch('/api/admin/instagram/review', { method: 'POST' })).json()
+      if (r.error) throw new Error(r.error)
+      setReviewMsg(r.reviewed === 0 && r.remaining === 0
+        ? 'No hay fotos nuevas para revisar.'
+        : `La IA revisó ${r.reviewed} fotos: ⭐ ${r.starred} portadas, ✕ ${r.excluded} descartadas.${r.remaining ? ` Quedan ${r.remaining}, vuelve a tocar el botón.` : ''}`)
+      await loadPhotos()
+    } catch (e) {
+      setReviewMsg(e instanceof Error ? e.message : 'Error al revisar')
+    } finally {
+      setReviewing(false)
+    }
+  }
 
   const setMark = async (url: string, mark: 'star' | 'exclude' | 'none') => {
     setSaving(url)
@@ -1076,6 +1098,12 @@ function InstagramPhotoPicker() {
         <p><span className="text-[#C9A96E]">⭐ Portada:</span> fotos fuertes (pareja, emoción, lugar). Se usan como <b>primera foto</b> del carrusel, la que se ve en tu perfil.</p>
         <p><span className="text-red-300">✕ No publicar:</span> fotos que nunca deben salir en Instagram (fiesta, invitados, etc.).</p>
         <p className="text-white/30 mt-1">Los cambios se guardan solos. Las fotos sin marca se publican normalmente.</p>
+        <p className="text-white/30">🤖 La IA ya marca automáticamente las fotos nuevas cada día. Tus marcas siempre tienen prioridad.</p>
+        <button onClick={runReview} disabled={reviewing}
+          className="mt-3 border border-[#C9A96E]/50 text-[#C9A96E] hover:bg-[#C9A96E] hover:text-black text-xs tracking-widest uppercase px-4 py-2 transition-colors disabled:opacity-40 flex items-center gap-2">
+          {reviewing ? <Loader2 size={14} className="animate-spin" /> : '🤖'} Revisar fotos nuevas con IA
+        </button>
+        {reviewMsg && <p className="mt-2 text-white/70">{reviewMsg}</p>}
       </div>
       {error && <div className="text-red-300 text-sm">{error}</div>}
       {weddings.map(w => (

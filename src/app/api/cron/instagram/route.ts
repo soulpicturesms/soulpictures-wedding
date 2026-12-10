@@ -7,6 +7,7 @@ import {
   pickForDay,
   publishFeed,
   publishStory,
+  reviewNewPhotos,
   sendFailureAlert,
 } from '@/lib/instagram'
 
@@ -50,6 +51,13 @@ export async function GET(request: NextRequest) {
     const hoursSince = last ? (Date.now() - last.getTime()) / 3600_000 : Infinity
     if (hoursSince < MIN_HOURS_BETWEEN_POSTS && params.get('force') !== '1') {
       return NextResponse.json({ skipped: true, reason: `last post ${hoursSince.toFixed(1)}h ago` })
+    }
+
+    // Let the AI curate any new portfolio photos first (never blocks posting).
+    try {
+      console.log('[instagram] photo review', await reviewNewPhotos(25))
+    } catch (e) {
+      console.error('[instagram] photo review failed:', e instanceof Error ? e.message : e)
     }
 
     const pick = await pickForDay(day)
