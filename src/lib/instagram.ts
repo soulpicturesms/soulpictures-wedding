@@ -115,7 +115,11 @@ export type DailyPick = {
   stories: string[]
   /** Photos that will still be unposted after this pick */
   remaining: number
+  /** Edits made for this day in the Publicador panel */
+  plan?: DayPlan
 }
+
+export type DayPlan = { texto: string; omitir: boolean; carrusel: string[]; historias: string[] }
 
 /** One published photo: what never-repeat checks compare against. */
 export type Used = { weddingId: string; url: string; day: number }
@@ -253,16 +257,17 @@ async function loadWeddings(): Promise<Wedding[]> {
  * - First slide: a ⭐ photo, else the portfolio cover, else the best AI-scored one.
  * - One carousel every few days, single photos on the others.
  * - When no unposted photo is left, `carousel` is empty: nothing is ever repeated in the feed.
+ * - Photos the user chose for another day (`reserved`) are left for that day.
  * Stories reuse a photo only once every photo has been a story.
  */
-async function pickNext(day: number, weddings: Wedding[], history: History): Promise<DailyPick> {
+async function pickNext(day: number, weddings: Wedding[], history: History, reserved: Set<string>): Promise<DailyPick> {
   const posted = new Set(history.feed.map(u => photoKey(u.weddingId, u.url)))
   const postedUrls = new Set(history.feed.map(u => u.url))
   const fresh = weddings.map(w => {
     const seen = new Set<string>()
     return w.photos.filter(p => {
       const key = photoKey(w.id, p)
-      if (posted.has(key) || postedUrls.has(p) || seen.has(key)) return false
+      if (posted.has(key) || postedUrls.has(p) || reserved.has(p) || seen.has(key)) return false
       seen.add(key)
       return true
     })
@@ -309,13 +314,52 @@ async function pickNext(day: number, weddings: Wedding[], history: History): Pro
   return { wedding, storyWedding, carousel, stories, remaining: total - carousel.length }
 }
 
+/** Days edited in the Publicador panel: section_photos rows (url = YYYY-MM-DD, filename = JSON). */
+const IG_PLAN = 'ig_plan'
+
+async function loadPlans(firstDay: number): Promise<Map<number, DayPlan>> {
+  const plans = new Map<number, DayPlan>()
+  const photos = (v: unknown) => (Array.isArray(v) ? v : []).filter((p): p is string => typeof p === 'string')
+  for (const row of await allRows([IG_PLAN])) {
+    const day = Math.floor(Date.parse(`${row.url}T12:00:00Z`) / 86400_000)
+    if (!(day >= firstDay)) continue
+    const p = JSON.parse(row.filename)
+    plans.set(day, {
+      texto: String(p.texto ?? '').slice(0, 2200), omitir: p.omitir === true,
+      carrusel: photos(p.carrusel).slice(0, 10), historias: photos(p.historias).slice(0, 5),
+    })
+  }
+  return plans
+}
+
+/**
+ * The automatic pick with the edits of that day applied. Photos that were already posted,
+ * marked ✕ or removed since then are dropped; if none is left, the automatic pick stands.
+ */
+function withPlan(pick: DailyPick, plan: DayPlan, weddings: Wedding[], history: History): DailyPick {
+  if (plan.omitir) return { ...pick, plan }
+  const home = (p: string) => weddings.find(w => w.photos.includes(p))
+  const posted = new Set(history.feed.map(u => photoKey(u.weddingId, u.url)))
+  const carousel = plan.carrusel.filter(p => { const w = home(p); return w && !posted.has(photoKey(w.id, p)) })
+  if (!carousel.length) return pick
+  const stories = plan.historias.filter(home)
+  return {
+    wedding: home(carousel[0])!, storyWedding: stories.length ? home(stories[0])! : pick.storyWedding,
+    carousel, stories, remaining: pick.remaining + pick.carousel.length - carousel.length, plan,
+  }
+}
+
 /** Picks for several consecutive days, as if each one were published before choosing the next. */
 export async function pickForDays(firstDay: number, count: number): Promise<DailyPick[]> {
-  const [weddings, history] = await Promise.all([loadWeddings(), loadHistory()])
+  const [weddings, history, plans] = await Promise.all([loadWeddings(), loadHistory(), loadPlans(firstDay)])
   const picks: DailyPick[] = []
   for (let day = firstDay; day < firstDay + count; day++) {
-    const pick = await pickNext(day, weddings, history)
+    const reserved = new Set([...plans].flatMap(([d, p]) => (d > day && !p.omitir ? p.carrusel : [])))
+    const plan = plans.get(day)
+    const auto = await pickNext(day, weddings, history, reserved)
+    const pick = plan ? withPlan(auto, plan, weddings, history) : auto
     picks.push(pick)
+    if (plan?.omitir) continue // nothing goes out that day
     history.feed.push(...pick.carousel.map(url => ({ weddingId: pick.wedding.id, url, day })))
     history.stories.push(...pick.stories.map(url => ({ weddingId: pick.storyWedding.id, url, day })))
   }

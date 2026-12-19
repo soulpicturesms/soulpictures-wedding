@@ -42,6 +42,8 @@ export async function GET(request: NextRequest) {
     const pick = (await pickForDays(day, offset + 1))[offset]
     return NextResponse.json({
       dryRun: true,
+      // Tells the Publicador panel that this site applies the edited days.
+      conPlan: true,
       venue: pick.wedding.venue,
       remaining: pick.remaining,
       carousel: pick.carousel.map(p => jpegUrl(p, 'feed')),
@@ -66,9 +68,10 @@ export async function GET(request: NextRequest) {
     }
 
     const [pick] = await pickForDays(day, 1)
+    if (pick.plan?.omitir) return NextResponse.json({ skipped: true, reason: 'day turned off in the panel' })
     let postId: string | null = null
     if (pick.carousel.length) {
-      const caption = await buildCaption(pick.wedding, day, pick.carousel.length)
+      const caption = pick.plan?.texto || await buildCaption(pick.wedding, day, pick.carousel.length)
       // Saved before publishing: a photo can be skipped by a failure, but never posted twice.
       const usedIds = await recordUsed('feed', pick.wedding.id, pick.carousel)
       try {
