@@ -102,17 +102,28 @@ export type Wedding = {
   id: string; couple_name: string; venue: string; year: string; cover: string; photos: string[]
   /** Candidate first slides: ⭐ photos, else the portfolio cover. */
   covers: string[]
+  /** AI score (1–10) and category per photo url */
+  reviews: Map<string, { score: number; category: string }>
 }
 
 export type DailyPick = {
   wedding: Wedding
+  /** Wedding the stories come from (normally the same one) */
+  storyWedding: Wedding
+  /** 1 photo = single post, 2+ = carousel, empty = no unposted photos left */
   carousel: string[]
   stories: string[]
-  /** e.g. "3/7 · visit 2" for the admin preview */
-  rotation: string
+  /** Photos that will still be unposted after this pick */
+  remaining: number
 }
 
-const CAROUSEL_SIZE = 5
+/** One published photo: what never-repeat checks compare against. */
+export type Used = { weddingId: string; url: string; day: number }
+export type History = { feed: Used[]; stories: Used[] }
+
+const CAROUSEL_SIZE = 4
+/** One carousel every N days, single photos in between (makes the portfolio last longer). */
+const CAROUSEL_EVERY_DAYS = 3
 const STORIES_PER_DAY = 2
 
 function absolute(src: string) {
@@ -162,22 +173,74 @@ export async function loadIgPrefs() {
   return { excluded, starred }
 }
 
+/** Publishing history, stored in section_photos (url = photo, filename = wedding id). */
+const IG_POSTED = 'ig_posted'
+const IG_STORY = 'ig_story'
+
+/** Reads every row of some sections (Supabase returns at most 1000 rows per request). */
+async function allRows(sections: string[]) {
+  const rows: { id: number; section: string; url: string; filename: string; sort_order: number; created_at: string }[] = []
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await adminClient()
+      .from('section_photos')
+      .select('id, section, url, filename, sort_order, created_at')
+      .in('section', sections)
+      .order('id')
+      .range(from, from + 999)
+    if (error) throw new Error(`Supabase: ${error.message}`)
+    rows.push(...(data ?? []))
+    if ((data ?? []).length < 1000) return rows
+  }
+}
+
+async function loadHistory(): Promise<History> {
+  const history: History = { feed: [], stories: [] }
+  for (const r of await allRows([IG_POSTED, IG_STORY])) {
+    const used = { weddingId: r.filename, url: r.url, day: drDay(new Date(r.created_at)) }
+    ;(r.section === IG_POSTED ? history.feed : history.stories).push(used)
+  }
+  return history
+}
+
+/** Saves photos as used. Throws if it cannot, so nothing is published without a record. */
+export async function recordUsed(kind: 'feed' | 'story', weddingId: string, urls: string[]): Promise<number[]> {
+  const { data, error } = await adminClient()
+    .from('section_photos')
+    .insert(urls.map(url => ({ section: kind === 'feed' ? IG_POSTED : IG_STORY, url, filename: weddingId, sort_order: 0 })))
+    .select('id')
+  if (error) throw new Error(`Supabase: ${error.message}`)
+  return (data ?? []).map(r => r.id)
+}
+
+/** Frees photos again when their post was certainly not published. */
+export async function releaseUsed(ids: number[]) {
+  const { error } = await adminClient().from('section_photos').delete().in('id', ids)
+  if (error) console.error('[instagram] could not release photos:', error.message)
+}
+
+/** Same photo = same wedding + same original file name, even if it was uploaded again (new timestamp). */
+function photoKey(weddingId: string, url: string) {
+  return `${weddingId}/${(url.split('/').pop() ?? url).replace(/(-\d{13})?\.\w+$/, '').toLowerCase()}`
+}
+
 async function loadWeddings(): Promise<Wedding[]> {
-  const [{ data, error }, { excluded, starred }] = await Promise.all([
+  const [{ data, error }, { excluded, starred }, reviewRows] = await Promise.all([
     adminClient()
       .from('weddings')
       .select('id, couple_name, venue, year, cover, photos')
       .eq('visible', true)
       .order('id'),
     loadIgPrefs(),
+    allRows([IG_REVIEWED]),
   ])
   if (error) throw new Error(`Supabase: ${error.message}`)
+  const reviews = new Map(reviewRows.map(r => [r.url, { score: r.sort_order, category: r.filename }]))
   const weddings = (data ?? [])
     .map(w => {
       const photos = [...new Set<string>((w.photos ?? []).filter(Boolean))].filter(p => !excluded.has(p))
       const fav = photos.filter(p => starred.has(p))
       const covers = fav.length ? fav : w.cover && photos.includes(w.cover) ? [w.cover] : []
-      return { ...w, photos, covers } as Wedding
+      return { ...w, photos, covers, reviews } as Wedding
     })
     .filter(w => w.photos.length > 0)
   if (!weddings.length) throw new Error('No visible weddings with photos')
@@ -185,52 +248,78 @@ async function loadWeddings(): Promise<Wedding[]> {
 }
 
 /**
- * Deterministic daily rotation, no database bookkeeping needed.
- * Each day features one wedding (weddings take turns); each visit to a wedding
- * moves on to its next photos: a carousel of up to 5 + 2 stories (vertical photos preferred).
- * The first slide (grid thumbnail) is one of the wedding's ⭐ photos, else its portfolio cover.
- * Photos marked ✕ in the admin are never used.
+ * Picks the next post from photos that were never published in the feed.
+ * - Wedding: the one with most unposted photos × days since it was last featured.
+ * - First slide: a ⭐ photo, else the portfolio cover, else the best AI-scored one.
+ * - One carousel every few days, single photos on the others.
+ * - When no unposted photo is left, `carousel` is empty: nothing is ever repeated in the feed.
+ * Stories reuse a photo only once every photo has been a story.
  */
-export async function pickForDay(day: number, weddingsInput?: Wedding[]): Promise<DailyPick> {
-  const weddings = weddingsInput ?? await loadWeddings()
-  const W = weddings.length
-  const slot = ((day % W) + W) % W
-  const visit = Math.floor(day / W)
+async function pickNext(day: number, weddings: Wedding[], history: History): Promise<DailyPick> {
+  const posted = new Set(history.feed.map(u => photoKey(u.weddingId, u.url)))
+  const postedUrls = new Set(history.feed.map(u => u.url))
+  const fresh = weddings.map(w => {
+    const seen = new Set<string>()
+    return w.photos.filter(p => {
+      const key = photoKey(w.id, p)
+      if (posted.has(key) || postedUrls.has(p) || seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+  })
+  const total = fresh.reduce((sum, p) => sum + p.length, 0)
+
+  const lastDay = (w: Wedding) => Math.max(day - 30, ...history.feed.filter(u => u.weddingId === w.id).map(u => u.day))
+  const weight = (i: number) => fresh[i].length * Math.max(day - lastDay(weddings[i]), 0.5)
+  const slot = weddings.reduce((best, _, i) => (weight(i) > weight(best) ? i : best), 0)
   const wedding = weddings[slot]
-  const n = wedding.photos.length
+  const album = fresh[slot]
 
-  const cover = wedding.covers.length ? wedding.covers[((visit % wedding.covers.length) + wedding.covers.length) % wedding.covers.length] : null
-  const pool = cover ? wedding.photos.filter(p => p !== cover) : wedding.photos
-  const m = pool.length
-  const perVisit = CAROUSEL_SIZE + STORIES_PER_DAY
-  const start = m ? (((visit * perVisit) % m) + m) % m : 0
-  const ordered = Array.from({ length: m }, (_, k) => pool[(start + k) % m])
-
-  let carousel: string[]
-  if (cover) {
-    carousel = [cover, ...ordered.slice(0, Math.min(CAROUSEL_SIZE, n) - 1)]
-  } else {
-    carousel = ordered.slice(0, Math.min(CAROUSEL_SIZE, n))
-    // Without a chosen cover, a vertical photo makes a stronger first slide.
-    const carouselVertical = await Promise.all(carousel.map(isVertical))
-    const coverIdx = carouselVertical.indexOf(true)
-    if (coverIdx > 0) carousel.unshift(...carousel.splice(coverIdx, 1))
+  const score = (w: Wedding, p: string) => {
+    const r = w.reviews.get(p)
+    return (w.covers.includes(p) ? 100 : 0) + (r && COVER_CATEGORIES.includes(r.category) ? 3 : 0) + (r?.score ?? 5)
   }
-  const rest = ordered.filter(p => !carousel.includes(p))
-  const restVertical = await Promise.all(rest.map(isVertical))
-  const stories = [
-    ...rest.filter((_, k) => restVertical[k]),
-    ...rest.filter((_, k) => !restVertical[k]),
-    ...carousel.slice(1),
-  ].slice(0, STORIES_PER_DAY)
+  let carousel: string[] = []
+  if (album.length) {
+    const lead = album.reduce((best, p) => (score(wedding, p) > score(wedding, best) ? p : best))
+    const at = album.indexOf(lead)
+    const size = day % CAROUSEL_EVERY_DAYS === 0 ? CAROUSEL_SIZE : 1
+    // The other slides follow the first one in album order, so they tell the same moment.
+    carousel = [...album.slice(at), ...album.slice(0, at)].slice(0, size)
+  }
 
-  return { wedding, carousel, stories, rotation: `boda ${slot + 1} de ${W}` }
+  const lastStory = new Map<string, number>()
+  for (const u of history.stories) lastStory.set(photoKey(u.weddingId, u.url), u.day)
+  const unseen = (w: Wedding) => w.photos.filter(p => !carousel.includes(p) && !lastStory.has(photoKey(w.id, p)))
+  let storyWedding = wedding
+  let storyPool = unseen(wedding)
+  if (storyPool.length < STORIES_PER_DAY) {
+    storyWedding = weddings.reduce((best, w) => (unseen(w).length > unseen(best).length ? w : best))
+    storyPool = unseen(storyWedding)
+  }
+  if (storyPool.length < STORIES_PER_DAY) {
+    const age = (p: string) => lastStory.get(photoKey(storyWedding.id, p)) ?? -Infinity
+    storyWedding = wedding
+    storyPool = wedding.photos.filter(p => !carousel.includes(p)).sort((x, y) => age(x) - age(y)).slice(0, STORIES_PER_DAY)
+  }
+  const vertical = new Map(await Promise.all(storyPool.map(async p => [p, await isVertical(p)] as const)))
+  const storyRank = (p: string) => (vertical.get(p) ? 1000 : 0) + score(storyWedding, p)
+  const stories = [...storyPool].sort((x, y) => storyRank(y) - storyRank(x)).slice(0, STORIES_PER_DAY)
+
+  return { wedding, storyWedding, carousel, stories, remaining: total - carousel.length }
 }
 
-/** Picks for several consecutive days with a single database read. */
-export async function pickForDays(firstDay: number, count: number) {
-  const weddings = await loadWeddings()
-  return Promise.all(Array.from({ length: count }, (_, i) => pickForDay(firstDay + i, weddings)))
+/** Picks for several consecutive days, as if each one were published before choosing the next. */
+export async function pickForDays(firstDay: number, count: number): Promise<DailyPick[]> {
+  const [weddings, history] = await Promise.all([loadWeddings(), loadHistory()])
+  const picks: DailyPick[] = []
+  for (let day = firstDay; day < firstDay + count; day++) {
+    const pick = await pickNext(day, weddings, history)
+    picks.push(pick)
+    history.feed.push(...pick.carousel.map(url => ({ weddingId: pick.wedding.id, url, day })))
+    history.stories.push(...pick.stories.map(url => ({ weddingId: pick.storyWedding.id, url, day })))
+  }
+  return picks
 }
 
 /** Public JPEG URL Instagram can fetch (Instagram does not accept WebP). */
@@ -472,5 +561,26 @@ export async function sendFailureAlert(message: string) {
     })
   } catch (e) {
     console.error('[instagram] could not send alert email:', e)
+  }
+}
+
+/** Email asking for new portfolio photos before the unposted ones run out. */
+export async function sendLowPhotosAlert(remaining: number) {
+  const key = process.env.RESEND_API_KEY
+  const to = process.env.CONTACT_EMAIL
+  if (!key || !to) return
+  try {
+    await new Resend(key).emails.send({
+      from: 'Soul Pictures <onboarding@resend.dev>',
+      to,
+      subject: remaining ? `📷 Instagram: quedan ${remaining} fotos sin publicar` : '📷 Instagram: no quedan fotos nuevas para publicar',
+      html:
+        (remaining
+          ? `<p>Quedan <b>${remaining} fotos</b> sin publicar en Instagram.</p>`
+          : '<p>Ya se publicaron todas las fotos, y el sistema nunca repite. Hasta que subas fotos nuevas solo saldrán historias.</p>') +
+        '<p>Sube fotos nuevas en el panel de administración, sección Bodas, y se publicarán solas.</p>',
+    })
+  } catch (e) {
+    console.error('[instagram] could not send low photos email:', e)
   }
 }

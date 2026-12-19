@@ -13,26 +13,26 @@ export async function GET(request: NextRequest) {
   if (!session.isLoggedIn) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const days = Math.min(Math.max(Number(request.nextUrl.searchParams.get('days')) || 4, 1), 7)
-  const today = drDay()
+  let firstDay = drDay()
 
   let account: { connected: boolean; lastPostAt: string | null; error?: string }
   try {
     const last = await lastFeedPostAt()
     account = { connected: true, lastPostAt: last ? last.toISOString() : null }
+    if (last && drDay(last) === firstDay) firstDay++ // today's post is already out
   } catch (e) {
     account = { connected: false, lastPostAt: null, error: e instanceof Error ? e.message : String(e) }
   }
 
   try {
-    const picks = await pickForDays(today, days)
+    const picks = await pickForDays(firstDay, days)
     const items = await Promise.all(
       picks.map(async (pick, i) => ({
-        date: drDate(today + i),
+        date: drDate(firstDay + i),
         venue: pick.wedding.venue,
-        rotation: pick.rotation,
         carousel: pick.carousel.map(p => jpegUrl(p, 'feed')),
         stories: pick.stories.map(s => jpegUrl(s, 'story')),
-        caption: await buildCaption(pick.wedding, today + i, pick.carousel.length),
+        caption: pick.carousel.length ? await buildCaption(pick.wedding, firstDay + i, pick.carousel.length) : '',
       })),
     )
     return NextResponse.json({
@@ -40,6 +40,7 @@ export async function GET(request: NextRequest) {
       aiCaptions: Boolean(process.env.OPENAI_API_KEY),
       aiError: lastCaptionError,
       schedule: '7:00–8:00 pm (Punta Cana)',
+      remaining: picks[0].remaining + picks[0].carousel.length,
       items,
     })
   } catch (e) {

@@ -4,17 +4,22 @@ import {
   drDay,
   jpegUrl,
   lastFeedPostAt,
-  pickForDay,
+  pickForDays,
   publishFeed,
   publishStory,
+  recordUsed,
+  releaseUsed,
   reviewNewPhotos,
   sendFailureAlert,
+  sendLowPhotosAlert,
 } from '@/lib/instagram'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
 
 const MIN_HOURS_BETWEEN_POSTS = 18
+/** Below this many unposted photos, email a reminder to upload more. */
+const LOW_PHOTOS = 14
 
 function isAuthorized(request: NextRequest) {
   const secret = process.env.CRON_SECRET
@@ -24,21 +29,21 @@ function isAuthorized(request: NextRequest) {
 }
 
 /**
- * Daily Instagram autopost: 1 carousel post (up to 5 photos of one wedding) + 2 stories.
+ * Daily Instagram autopost: 1 feed post (single photo or carousel, never a repeated photo) + 2 stories.
  * Triggered by Vercel Cron (see vercel.json).
  * GET ?dry=1 shows what would be posted today without publishing anything.
  */
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams
   const day = drDay()
-  const offset = Number(params.get('offset') || 0) || 0
+  const offset = Math.min(Math.max(Math.trunc(Number(params.get('offset')) || 0), 0), 30)
 
   if (params.get('dry') === '1') {
-    const pick = await pickForDay(day + offset)
+    const pick = (await pickForDays(day, offset + 1))[offset]
     return NextResponse.json({
       dryRun: true,
       venue: pick.wedding.venue,
-      rotation: pick.rotation,
+      remaining: pick.remaining,
       carousel: pick.carousel.map(p => jpegUrl(p, 'feed')),
       stories: pick.stories.map(s => jpegUrl(s, 'story')),
     })
@@ -60,15 +65,29 @@ export async function GET(request: NextRequest) {
       console.error('[instagram] photo review failed:', e instanceof Error ? e.message : e)
     }
 
-    const pick = await pickForDay(day)
-    const caption = await buildCaption(pick.wedding, day, pick.carousel.length)
-    const postId = await publishFeed(pick.carousel.map(p => jpegUrl(p, 'feed')), caption)
+    const [pick] = await pickForDays(day, 1)
+    let postId: string | null = null
+    if (pick.carousel.length) {
+      const caption = await buildCaption(pick.wedding, day, pick.carousel.length)
+      // Saved before publishing: a photo can be skipped by a failure, but never posted twice.
+      const usedIds = await recordUsed('feed', pick.wedding.id, pick.carousel)
+      try {
+        postId = await publishFeed(pick.carousel.map(p => jpegUrl(p, 'feed')), caption)
+      } catch (e) {
+        // Free the photos only if Instagram confirms that nothing new was published.
+        const now = await lastFeedPostAt().catch(() => undefined)
+        if (now !== undefined && now?.getTime() === last?.getTime()) await releaseUsed(usedIds)
+        throw e
+      }
+    }
+    if (pick.remaining <= LOW_PHOTOS && day % 3 === 0) await sendLowPhotosAlert(pick.remaining)
 
     const storyIds: string[] = []
     const storyErrors: string[] = []
     for (const s of pick.stories) {
       try {
         storyIds.push(await publishStory(jpegUrl(s, 'story')))
+        await recordUsed('story', pick.storyWedding.id, [s])
       } catch (e) {
         storyErrors.push(e instanceof Error ? e.message : String(e))
       }

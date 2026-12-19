@@ -1140,12 +1140,13 @@ function InstagramPhotoPicker() {
 }
 
 // ─── Instagram Autopost Preview ─────────────────────────────────────────────
-interface IgPreviewItem { date: string; venue: string; rotation: string; carousel: string[]; stories: string[]; caption: string }
+interface IgPreviewItem { date: string; venue: string; carousel: string[]; stories: string[]; caption: string }
 interface IgPreview {
   account?: { connected: boolean; lastPostAt: string | null; error?: string }
   aiCaptions?: boolean
   aiError?: string | null
   schedule?: string
+  remaining?: number
   items?: IgPreviewItem[]
   error?: string
 }
@@ -1178,7 +1179,7 @@ function InstagramManager() {
         <div>
           <h2 className="text-white font-playfair text-xl font-light">Instagram automático</h2>
           <p className="text-white/30 text-xs mt-1">
-            Se publica solo en @soulpicturesms todos los días · {data?.schedule || '7:00–8:00 pm (Punta Cana)'} · 1 carrusel (5 fotos) + 2 historias
+            Se publica solo en @soulpicturesms todos los días · {data?.schedule || '7:00–8:00 pm (Punta Cana)'} · 1 publicación (foto o carrusel) + 2 historias · nunca repite una foto publicada
           </p>
         </div>
         <button onClick={load} disabled={loading}
@@ -1213,15 +1214,20 @@ function InstagramManager() {
         <div className="text-red-300 text-sm">{data.error}</div>
       ) : (
         <div className="space-y-10">
+          {data?.remaining !== undefined && (
+            <p className={`text-xs ${data.remaining > 14 ? 'text-white/50' : 'text-amber-300'}`}>
+              Quedan {data.remaining} fotos sin publicar (unos {Math.floor(data.remaining / 2)} días). Cuando se acaben, sube fotos nuevas en Bodas: no se repite ninguna.
+            </p>
+          )}
           {data?.items?.map((item, i) => (
             <div key={item.date} className="border border-white/10 bg-white/[0.02] p-6">
               <div className="flex items-baseline gap-3 mb-5">
-                <span className="text-[#C9A96E] text-xs tracking-[0.2em] uppercase">{i === 0 ? 'Hoy' : i === 1 ? 'Mañana' : fmtDate(item.date)}</span>
-                <span className="text-white/30 text-xs">{fmtDate(item.date)} · 📍 {item.venue || 'Punta Cana'} · foto {item.rotation}</span>
+                <span className="text-[#C9A96E] text-xs tracking-[0.2em] uppercase">{i === 0 ? 'Próxima' : fmtDate(item.date)}</span>
+                <span className="text-white/30 text-xs">{fmtDate(item.date)} · 📍 {item.venue || 'Punta Cana'} · {item.carousel.length > 1 ? `carrusel de ${item.carousel.length} fotos` : item.carousel.length ? '1 foto' : 'solo historias'}</span>
               </div>
               <div className="flex flex-col xl:flex-row gap-6">
                 {/* Feed post mockup */}
-                <div className="w-full max-w-[380px] bg-white text-black rounded-md overflow-hidden shrink-0">
+                {item.carousel.length > 0 && <div className="w-full max-w-[380px] bg-white text-black rounded-md overflow-hidden shrink-0">
                   <div className="flex items-center gap-2 px-3 py-2 text-[13px] font-semibold">
                     <span className="w-7 h-7 rounded-full bg-gradient-to-tr from-amber-400 to-pink-600 inline-block" /> soulpicturesms
                   </div>
@@ -1237,7 +1243,7 @@ function InstagramManager() {
                   <div className="px-3 py-2 text-[13px] leading-snug whitespace-pre-line">
                     <span className="font-semibold">soulpicturesms </span>{item.caption}
                   </div>
-                </div>
+                </div>}
                 {/* Stories */}
                 <div>
                   <p className="text-white/40 text-[11px] tracking-widest uppercase mb-3">Historias</p>
