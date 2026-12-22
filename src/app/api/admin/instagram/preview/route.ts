@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
         venue: pick.wedding.venue,
         carousel: pick.carousel.map(p => jpegUrl(p, 'feed')),
         stories: pick.stories.map(s => jpegUrl(s, 'story')),
-        caption: pick.plan?.omitir ? '(Este día no se publica: lo apagaste en el Publicador.)' : pick.plan?.texto ? pick.plan.texto : pick.carousel.length ? await buildCaption(firstDay + i, pick.carousel.length) : '',
+        caption: pick.plan?.omitir ? '(Este día no se publica: lo apagaste en el Publicador.)' : pick.plan?.texto ? pick.plan.texto : pick.carousel.length ? await buildCaption(firstDay + i, pick.carousel.length, pick.wedding.venue) : '',
       })),
     )
     return NextResponse.json({

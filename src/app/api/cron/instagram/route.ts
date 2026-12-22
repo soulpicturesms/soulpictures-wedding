@@ -71,7 +71,7 @@ export async function GET(request: NextRequest) {
     if (pick.plan?.omitir) return NextResponse.json({ skipped: true, reason: 'day turned off in the panel' })
     let postId: string | null = null
     if (pick.carousel.length) {
-      const caption = pick.plan?.texto || await buildCaption(day, pick.carousel.length)
+      const caption = pick.plan?.texto || await buildCaption(day, pick.carousel.length, pick.wedding.venue)
       // Saved before publishing: a photo can be skipped by a failure, but never posted twice.
       const usedIds = await recordUsed('feed', pick.wedding.id, pick.carousel)
       try {

@@ -325,7 +325,7 @@ async function loadPlans(firstDay: number): Promise<Map<number, DayPlan>> {
     if (!(day >= firstDay)) continue
     const p = JSON.parse(row.filename)
     plans.set(day, {
-      texto: String(p.texto ?? '').slice(0, 2200), omitir: p.omitir === true,
+      texto: stripPlaceLines(String(p.texto ?? '')).slice(0, 2200), omitir: p.omitir === true,
       carrusel: photos(p.carrusel).slice(0, 10), historias: photos(p.historias).slice(0, 5),
     })
   }
@@ -507,12 +507,19 @@ const TAG_POOL = [
   '#luxurywedding', '#tropicalwedding', '#weddingday', '#justmarried', '#beachbride', '#bodadedestino',
 ]
 
-function hashtags(day: number) {
+function hashtags(day: number, venue = '') {
   const picked: string[] = []
   for (let k = 0; picked.length < 10 && k < TAG_POOL.length; k++) {
     picked.push(TAG_POOL[(day * 7 + k * 3) % TAG_POOL.length])
   }
-  return [...new Set([...CORE_TAGS, ...picked])].join(' ')
+  // The venue goes in the hashtags only, never in the text.
+  const venueTag = venue ? '#' + venue.toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '') : ''
+  return [...new Set([...CORE_TAGS, ...(venueTag.length > 3 ? [venueTag] : []), ...picked])].join(' ')
+}
+
+/** Removes any 📍 location line from a caption (hotel names are often wrong). */
+export function stripPlaceLines(text: string) {
+  return text.split('\n').filter(l => !l.trim().startsWith('📍')).join('\n').replace(/\n{3,}/g, '\n\n')
 }
 
 const FALLBACKS: [string, string][] = [
@@ -536,17 +543,17 @@ const CTAS: [string, string][] = [
   ['Photo & video for destination weddings — 2,000+ weddings captured.', 'Foto y video para bodas de destino — más de 2.000 bodas.'],
 ]
 
-function fallbackCaption(day: number, slides: number) {
+function fallbackCaption(day: number, slides: number, venue: string) {
   const pick = <T,>(arr: T[], salt = 0) => arr[(((day + salt) % arr.length) + arr.length) % arr.length]
   const [en, es] = pick(FALLBACKS)
   const [ctaEn, ctaEs] = pick(CTAS, 1)
   const swipe = slides > 1 ? '\n\nSwipe → / Desliza →' : ''
-  return `${en}\n\n${es}${swipe}\n\n${ctaEn}\n${ctaEs}\n.\n.\n${hashtags(day)}`
+  return `${en}\n\n${es}${swipe}\n\n${ctaEn}\n${ctaEs}\n.\n.\n${hashtags(day, venue)}`
 }
 
-export async function buildCaption(day: number, slides = 1): Promise<string> {
+export async function buildCaption(day: number, slides = 1, venue = ''): Promise<string> {
   const apiKey = process.env.OPENAI_API_KEY
-  if (!apiKey) return fallbackCaption(day, slides)
+  if (!apiKey) return fallbackCaption(day, slides, venue)
   try {
     const openai = new OpenAI({ apiKey })
     const completion = await openai.chat.completions.create({
@@ -575,14 +582,12 @@ export async function buildCaption(day: number, slides = 1): Promise<string> {
     })
     lastCaptionError = null
     const text = completion.choices[0]?.message?.content?.trim()
-    if (!text) return fallbackCaption(day, slides)
-    // Never a location line, even if the model adds one.
-    const clean = text.split('\n').filter(l => !l.trim().startsWith('📍')).join('\n').replace(/\n{3,}/g, '\n\n')
-    return `${clean}\n.\n.\n${hashtags(day)}`.slice(0, 2200)
+    if (!text) return fallbackCaption(day, slides, venue)
+    return `${stripPlaceLines(text)}\n.\n.\n${hashtags(day, venue)}`.slice(0, 2200)
   } catch (e) {
     lastCaptionError = e instanceof Error ? e.message : String(e)
     console.error('[instagram] caption generation failed, using fallback:', lastCaptionError)
-    return fallbackCaption(day, slides)
+    return fallbackCaption(day, slides, venue)
   }
 }
 
