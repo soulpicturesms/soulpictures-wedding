@@ -507,13 +507,12 @@ const TAG_POOL = [
   '#luxurywedding', '#tropicalwedding', '#weddingday', '#justmarried', '#beachbride', '#bodadedestino',
 ]
 
-function hashtags(day: number, venue: string) {
+function hashtags(day: number) {
   const picked: string[] = []
   for (let k = 0; picked.length < 10 && k < TAG_POOL.length; k++) {
     picked.push(TAG_POOL[(day * 7 + k * 3) % TAG_POOL.length])
   }
-  const venueTag = venue ? '#' + venue.toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '') : ''
-  return [...new Set([...CORE_TAGS, ...(venueTag.length > 3 ? [venueTag] : []), ...picked])].join(' ')
+  return [...new Set([...CORE_TAGS, ...picked])].join(' ')
 }
 
 const FALLBACKS: [string, string][] = [
@@ -537,18 +536,17 @@ const CTAS: [string, string][] = [
   ['Photo & video for destination weddings — 2,000+ weddings captured.', 'Foto y video para bodas de destino — más de 2.000 bodas.'],
 ]
 
-function fallbackCaption(venue: string, day: number, slides: number) {
+function fallbackCaption(day: number, slides: number) {
   const pick = <T,>(arr: T[], salt = 0) => arr[(((day + salt) % arr.length) + arr.length) % arr.length]
   const [en, es] = pick(FALLBACKS)
   const [ctaEn, ctaEs] = pick(CTAS, 1)
-  const where = `📍 ${venue || 'Punta Cana, Dominican Republic'}`
   const swipe = slides > 1 ? '\n\nSwipe → / Desliza →' : ''
-  return `${en}\n${where}\n\n${es}${swipe}\n\n${ctaEn}\n${ctaEs}\n.\n.\n${hashtags(day, venue)}`
+  return `${en}\n\n${es}${swipe}\n\n${ctaEn}\n${ctaEs}\n.\n.\n${hashtags(day)}`
 }
 
-export async function buildCaption(wedding: Wedding, day: number, slides = 1): Promise<string> {
+export async function buildCaption(day: number, slides = 1): Promise<string> {
   const apiKey = process.env.OPENAI_API_KEY
-  if (!apiKey) return fallbackCaption(wedding.venue, day, slides)
+  if (!apiKey) return fallbackCaption(day, slides)
   try {
     const openai = new OpenAI({ apiKey })
     const completion = await openai.chat.completions.create({
@@ -565,25 +563,26 @@ export async function buildCaption(wedding: Wedding, day: number, slides = 1): P
         {
           role: 'user',
           content:
-            `Write a caption for a ${slides > 1 ? `${slides}-photo carousel` : 'photo'} from a wedding at: ${wedding.venue || 'Punta Cana'}.\n` +
+            `Write a caption for a ${slides > 1 ? `${slides}-photo carousel` : 'photo'} from a destination wedding.\n` +
             'Format exactly:\n' +
             'Line 1: one evocative sentence in English (max one emoji).\n' +
-            `Line 2: 📍 ${wedding.venue || 'Punta Cana'}\n` +
             'Blank line, then the same idea in natural Spanish (not a literal translation).\n' +
             (slides > 1 ? 'Blank line, then: Swipe → / Desliza →\n' : '') +
             'Blank line, then a short call to action in English and one in Spanish to check availability (link in bio / soulpicturesms.com).\n' +
-            'Do NOT include hashtags or the couple\'s names. Do not invent facts.',
+            'Do NOT include hashtags, the couple\'s names, or any hotel, resort, venue or place name (no 📍 line). Do not invent facts.',
         },
       ],
     })
     lastCaptionError = null
     const text = completion.choices[0]?.message?.content?.trim()
-    if (!text) return fallbackCaption(wedding.venue, day, slides)
-    return `${text}\n.\n.\n${hashtags(day, wedding.venue)}`.slice(0, 2200)
+    if (!text) return fallbackCaption(day, slides)
+    // Never a location line, even if the model adds one.
+    const clean = text.split('\n').filter(l => !l.trim().startsWith('📍')).join('\n').replace(/\n{3,}/g, '\n\n')
+    return `${clean}\n.\n.\n${hashtags(day)}`.slice(0, 2200)
   } catch (e) {
     lastCaptionError = e instanceof Error ? e.message : String(e)
     console.error('[instagram] caption generation failed, using fallback:', lastCaptionError)
-    return fallbackCaption(wedding.venue, day, slides)
+    return fallbackCaption(day, slides)
   }
 }
 
